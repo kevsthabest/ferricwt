@@ -1,0 +1,50 @@
+FerricFM C | experimental static VxD | RESTART HOLD
+Do not install during the shutdown investigation. Wait for Kevin to
+release the hold, Neon to review this build and Stage B to pass.
+No installer. Never remove SBEMUL or edit NTMPDriver. A220 only.
+
+Before changes
+  Verify FMDRV.zip and FMDRV.SHA including readback in C:\FMDRV.
+  Record hashes and file version of SBEMUL.SYS. Restrict this trial to
+  4.10.2222 or 4.10.2223. Reference for SoftFM is github.com/sdz-mods/VOPL3.
+  Keep verified backups of SYSTEM.INI, registry (including missing keys)
+  and DOOM DEFAULT.CFG. Confirm working offline DOS recovery and Win98
+  registry restore before editing. Keep existing driver lines intact.
+  Record BLASTER, PR #8 read/timer results, GM playback and actual audible
+  SB effects in a known repeatable scene. Channel 0 alone cannot prove SFX.
+  Resolve any baseline SFX failure or P300 vs game port 330 mismatch first.
+  Use copies of the game config, verify DOOM -config ADLIB.CFG actually
+  uses snd_musicdevice 2. GM control uses 8. Keep SB settings identical.
+
+C1  Release the stock FM surface first, without FerricFM installed.
+  Only after approval for the registry change, set SoftFM (DWORD) to 1 in
+  HKLM\Software\Microsoft\Multimedia\WDMAudio\SBEmulator
+  Record exactly which keys were created. Reboot. Repeat PR #8 read and
+  /FM and the SB effects and GM controls. Stop and revert on a persisting
+  timer signature, loss of effects or GM, new errors or instability.
+  A missing signature alone does not establish that every port is free.
+
+C2  Add just device=C:\FMDRV\FERRICFM.VXD under [386Enh] in SYSTEM.INI.
+  Verify the diff and reboot. Exit normal FAM and launch B's FAMFM.EXE.
+  Require FM ready. On conflict record hex port and rollback status,
+  then revert. A failed registration does not identify the owner.
+  Registers 388-38B and 228-229 together. No SB DSP, DMA or IRQ changes.
+  Registration lasts through the boot. Closing FAMFM disarms the bridge
+  but cannot restore stock handlers. Do not use with other FM drivers.
+
+C3  In a fresh windowed DOS prompt repeat PR #8 read and /FM. Expect
+  00 FF FF FF and masked 00/C0. Close prompt and check Exits increments.
+  New prompt, run DOOM with AdLib music and SB effects. Record counters
+  before, during and after, actual music and SFX, timing and stutter.
+  Expect rising Writes, zero Denied and Buffer gaps. Close DOS window
+  mid-note, confirm immediate silence and another exit. One DOS VM at
+  a time. Returning to the prompt is not VM destruction. Reset FM stops
+  lingering sound and rearms. On error 111 queue overflow, stop the game,
+  save counters and reset. Repeat GM+SFX control and check Windows audio.
+  Stop on any regression. Record errors, don't force competing traps.
+
+Rollback after trial
+  Exit games and pilot. Restore verified SYSTEM.INI and prior SoftFM
+  state (remove only newly created empty keys). Restore game config.
+  If boot fails use the prepared offline recovery. Reboot under owner
+  direction, confirm hashes and registry state, normal FAM, GM and SFX.

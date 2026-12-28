@@ -24,6 +24,9 @@ static int saveBank, failed, shutting;
 static DWORD bridgeError;
 static const char *bridge="Waiting for bank";
 
+#ifdef FERRIC_FM
+#include "fm_host.h"
+#endif
 static void silence(void) {
   vxd_all_off();
   synth_init(&synth);
@@ -216,6 +219,9 @@ static void settext(HWND h,const char *s) {
   if (lstrcmpA(old,s)) SetWindowTextA(h,s);
 }
 static void refresh(void) {
+#ifdef FERRIC_FM
+  fmDisplay();
+#endif
   char buf[192],name[MAX_PATH];
   int visible=IsWindowVisible(win);
   FerricWtProbe p;
@@ -257,6 +263,13 @@ static void refresh(void) {
 static void shutdown(void) {
   if (shutting) return;
   shutting=1;
+#ifdef FERRIC_FM
+  InterlockedExchange(&fmQuit,1);
+  if (fmWorker) {
+    WaitForSingleObject(fmWorker,INFINITE);
+    CloseHandle(fmWorker);
+  }
+#endif
   KillTimer(win,1);
   if (inTray) Shell_NotifyIconA(NIM_DELETE,&icon);
   InterlockedExchange(&g_abort,1);
@@ -301,7 +314,21 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
     case WM_COMMAND:
       switch(LOWORD(w)) {
         case BANK: if (HIWORD(w)==CBN_SELCHANGE) choose(); break;
+#ifdef FERRIC_FM
+        case 201: case 202: {
+          char value[12];
+          LONG level=fmLevel+(LOWORD(w)==201?-5:5);
+          InterlockedExchange(&fmLevel,level<0?0:level>100?100:level);
+          wsprintfA(value,"%ld",fmLevel);
+          WritePrivateProfileStringA("Manager","FMVolume",value,ini);
+          fmDisplay();
+          break;
+        }
+        case 203: InterlockedExchange(&fmCommand,1); break;
+        case 204: InterlockedExchange(&fmCommand,2); break;
+#else
         case AUTO: if (!HIWORD(w)) startup_click(); break;
+#endif
         case RELEASE:
           if (!HIWORD(w)) {
             EnterCriticalSection(&lock);
@@ -350,11 +377,22 @@ static void layout(void) {
   meter=control("STATIC","",0,24,92,318,18,0);
   counts=control("STATIC","",0,24,115,318,18,0);
   more=control("STATIC","",0,24,138,318,18,0);
+#ifdef FERRIC_FM
+  fmLabel=control("STATIC","FM volume",0,16,181,112,20,0);
+  control("BUTTON","-",0,128,175,26,26,201);
+  control("BUTTON","+",0,156,175,26,26,202);
+  control("BUTTON","Test FM",0,190,175,76,26,203);
+  control("BUTTON","Reset FM",0,272,175,80,26,204);
+  fmState=control("STATIC","FM starting...",0,16,207,338,38,0);
+  int y=250;
+#else
   autostart=control("BUTTON","Start with &Windows",BS_CHECKBOX,14,181,330,21,AUTO);
   SendMessageA(autostart,BM_SETCHECK,startup_state()==1,0);
-  control("BUTTON","&Hide to tray",0,14,214,106,29,HIDE_APP);
-  release=control("BUTTON","&Reset MIDI",0,130,214,106,29,RELEASE);
-  control("BUTTON","E&xit",0,246,214,106,29,EXIT_APP);
+  int y=214;
+#endif
+  control("BUTTON","&Hide to tray",0,14,y,106,29,HIDE_APP);
+  release=control("BUTTON","&Reset MIDI",0,130,y,106,29,RELEASE);
+  control("BUTTON","E&xit",0,246,y,106,29,EXIT_APP);
 }
 static void scan(void) {
   WIN32_FIND_DATAA f;
@@ -413,6 +451,9 @@ void __stdcall start(void) {
   }
   DWORD style=WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX;
   RECT r={0,0,366,257};
+#ifdef FERRIC_FM
+  r.bottom+=36;
+#endif
   AdjustWindowRect(&r,style,FALSE);
   win=CreateWindowA(wc.lpszClassName,title,style,CW_USEDEFAULT,CW_USEDEFAULT,
     r.right-r.left,r.bottom-r.top,NULL,NULL,wc.hInstance,NULL);
@@ -438,6 +479,13 @@ void __stdcall start(void) {
     DestroyWindow(win);
     ExitProcess(1);
   }
+#ifdef FERRIC_FM
+  UINT level=GetPrivateProfileIntA("Manager","FMVolume",50,ini);
+  fmLevel=level>100?50:level;
+  DWORD fmTid=0;
+  fmWorker=CreateThread(NULL,0,fmRun,NULL,0,&fmTid);
+  if (!fmWorker) fmError=GetLastError();
+#endif
   UINT period=timeBeginPeriod(1);
   choose();
   const char *cmd=GetCommandLineA();

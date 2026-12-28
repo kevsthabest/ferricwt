@@ -1,0 +1,5 @@
+LIBRARY OPLFAST.DLL
+EXPORTS
+  OPL3_Reset
+  OPL3_WriteRegBuffered
+  OPL3_GenerateStream
