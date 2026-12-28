@@ -1,5 +1,5 @@
 FerricFM C | experimental static VxD | RESTART HOLD
-Do not install during the shutdown investigation. Wait for Kevin to
+Do not install during the shutdown investigation. Wait for the owner to
 release the hold, Neon to review this build and Stage B to pass.
 No installer. Never remove SBEMUL or edit NTMPDriver. A220 only.
 
