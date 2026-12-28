@@ -36,6 +36,7 @@ jobs:
           import struct, subprocess, re
 
           expected_dlls = {
+              'FMPU.EXE': {'kernel32.dll','user32.dll','winmm.dll'},
               'VMWATCH.EXE': {'kernel32.dll','user32.dll','winmm.dll'},
               'FWHOST.EXE': {'kernel32.dll','user32.dll'},
               'FWCHECK.EXE': {'kernel32.dll','user32.dll','winmm.dll'},
@@ -121,4 +122,22 @@ jobs:
           path: |
             VMTEST.zip
             VMTEST.zip.sha256
+          if-no-files-found: error
+
+      - name: Test FerricMPU VM isolation and assembled guest through bridge
+        run: |
+          gcc -O2 -Wall -Wextra -Wno-unused-function -fsanitize=address,undefined mpu_test.c -o mpu_test
+          ./mpu_test
+          gcc -O2 -shared -fPIC mpu_test.c -o vmtest.so
+          /tmp/fwt-test/bin/python vmtest.py
+          /tmp/fwt-test/bin/python test_mpu_vxd.py
+          sha256sum FERRIMPU.VXD FMPU.EXE VMDOS.COM VMWATCH.EXE MPUTEST.TXT | tee FMPU.SHA
+          zip -j FMPU.zip FERRIMPU.VXD FMPU.EXE VMDOS.COM VMWATCH.EXE MPUTEST.TXT FMPU.SHA
+          sha256sum FMPU.zip | tee FMPU.zip.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FerricMPU-B1
+          path: |
+            FMPU.zip
+            FMPU.zip.sha256
           if-no-files-found: error

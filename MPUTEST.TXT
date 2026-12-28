@@ -1,0 +1,45 @@
+FerricMPU B1 / Windows 98 SE / review candidate only
+
+Neon review before staging. This is a separate static VxD. It attempts
+global registration at Device_Init. It is NOT a passive detector.
+Check VMM service ordinals, IO register ABI, paired registration rollback,
+control notifications and WinMM routing. A later WDM component could
+lose a port even if registration succeeds. Test stock SFX again.
+No Sound Blaster, physical I/O, legacy DMA or IRQ installation.
+Supports byte UART at 330/331 only. No intelligent MPU or MIDI input.
+One relay and one DOS VM. System VM access is rejected. Requires a reset
+or UART command. Ports return FF while unarmed. Idle is not uninstalled.
+The relay holds the FerricWT MIDI device exclusively while armed.
+
+Luna, before any change: verify kit hashes and the accepted FERRICWT
+stack. Record existing MIDI preference, BLASTER and DOOM port setting.
+Capture stock DOOM without relay first. Record the actual FWHOST label
+during play, music, SFX and VMWATCH. If the host connects during DOOM,
+investigate that route first. Do not install over another confirmed
+330/331 owner. Keep a tested DOS recovery path and verified SYSTEM.INI
+backup outside the install directory. Stop if any prerequisite is missing.
+
+After review and approval for the boot test only:
+Extract into fresh C:\FMPU. Add one device=C:\FMPU\FERRIMPU.VXD line
+to [386Enh] in SYSTEM.INI. Preserve the existing FerricWT entry.
+Reboot. Check stock wave audio, start FWHOST with SC55 and wait for
+Ready. In a Windows console in C:\FMPU run FMPU > RELAY.TXT.
+Confirm FWHOST connects. The relay itself opens MIDI, so this alone
+does not prove DOS delivery. If it exits inspect RELAY.TXT. Stop for
+any registration error or conflict. Do not disable the incumbent.
+
+Only with successful registration and armed relay, use a fresh Windows
+DOS prompt, CD to C:\FMPU and run VMDOS /MPU > MPU.TXT once.
+Listen for one tone. Check relay reads, cmds, bytes and midi counters.
+Close the entire DOS prompt. Expect exits and resets to rise, owner=0
+and silence. If successful repeat in a new DOS prompt with DOOM GM 330
+and the existing SB effects settings. Capture VMWATCH > WATCH.TXT
+concurrently from another console. Verify both audio paths and silence
+after closing the DOS VM. Exit to a prompt alone does not destroy the VM.
+Ctrl+C in the relay console after closing DOS. Verify FWHOST returns to
+Ready. Keep RELAY.TXT, MPU.TXT, WATCH.TXT and listening observations.
+Never run DOS-native drivers under Windows. On error, silence failure,
+overflow or regression stop, close relay and host and roll back.
+Remove the added line and reboot. If Windows cannot start, restore the
+verified SYSTEM.INI from DOS. Recheck stock sound and Windows MIDI.
+Do not delete the VxD until its boot entry is gone and Windows restarted.
