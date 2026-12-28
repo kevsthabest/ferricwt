@@ -1,3 +1,4 @@
+#define FWT_HOST
 #include "wt_engine.h"
 static HWND combo, label;
 static Sf2Bank bank;

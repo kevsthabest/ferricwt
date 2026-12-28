@@ -25,6 +25,7 @@ for i in range(4):
         patch=struct.pack('<H',0x2000)
     u.mem_write(0x10000+pos,patch)
 def stub(n,result,pop):
+    u.ctl_remove_cache(0x40000+n*16,0x40000+n*16+16)
     u.mem_write(0x40000+n*16,b'\xb8'+struct.pack('<H',result)+b'\xca'+struct.pack('<H',pop))
 stub(50,73,8)
 stub(111,1,10)
@@ -33,6 +34,16 @@ u.reg_write(UC_X86_REG_SS,0x3000)
 u.reg_write(UC_X86_REG_CS,0x1000)
 u.reg_write(UC_X86_REG_DS,0x5000)
 entry=word(ne+word(ne+4)+9)
+from unicorn import UC_HOOK_CODE
+packets=[]
+callbacks=[]
+def observe(cpu,addr,size,user):
+    sp=0x30000+cpu.reg_read(UC_X86_REG_SP)+4
+    if addr==0x40000+111*16:
+        packets.append(struct.unpack('<IHHH',cpu.mem_read(sp,10)))
+    if addr==0x40000+31*16:
+        callbacks.append(struct.unpack('<IIIHHHI',cpu.mem_read(sp,22)))
+u.hook_add(UC_HOOK_CODE,observe,begin=0x40000,end=0x4ffff)
 def call(msg,a=0,c=0):
     u.mem_write(0x38000,struct.pack('<HHIIIHH',0xff00,0x1000,c,a,0x50000000,msg,0))
     u.reg_write(UC_X86_REG_SP,0x8000)
@@ -48,7 +59,9 @@ stub(50,0,8)
 assert call(3)==6
 stub(50,73,8)
 u.mem_write(0x50100,struct.pack('<HII',12,1234,567))
-assert call(3,0x50000100,0x30000)==0
+rc=call(3,0x50000100,0x30000)
+assert rc==0, (rc,u.mem_read(0x20010,16))
+assert u.mem_read(0x50000,4)==bytes([1,0,0,0])
 assert call(3)==4
 assert call(7,0x503c90)==0
 assert call(8,0x50000200)==64
@@ -56,4 +69,6 @@ u.mem_write(0x50210,b'\x06')
 assert call(8,0x50000200)==0
 assert u.mem_read(0x50210,1)==b'\x03'
 assert call(9)==0 and call(4)==0 and call(7)==5
+assert packets==[(0,3,0x470,73),(0x503c90,7,0x470,73),(0,9,0x470,73),(0,4,0x470,73)],packets
+assert callbacks==[(0,p,567,m,12,3,1234) for p,m in [(0,0x3c7),(0x50000200,0x3c9),(0,0x3c8)]],callbacks
 print('NE adapter smoke passed')

@@ -19,8 +19,10 @@ typedef UINT  (WINAPI *PFN_timeBeginPeriod)(UINT);
 typedef UINT  (WINAPI *PFN_timeEndPeriod)(UINT);
 
 static PFN_timeGetTime g_timeGetTime;
+#ifndef FWT_HOST
 static PFN_timeBeginPeriod g_timeBeginPeriod;
 static PFN_timeEndPeriod g_timeEndPeriod;
+#endif
 
 static u32 now_ms(void) {
   return g_timeGetTime ? (u32)g_timeGetTime() : (u32)GetTickCount();
