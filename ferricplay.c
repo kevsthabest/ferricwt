@@ -152,8 +152,15 @@ static void begin(int isBank) {
   g_abort = playing = load_percent = 0;
   result = NULL;
   say(loading ? "Loading bank..." : "Preparing song...");
-  worker = CreateThread(NULL,0,loading ? load_bank : play_song,NULL,0,NULL);
-  if (!worker) say("Cannot start player");
+  DWORD tid = 0;
+  /* Win9x/Me require a non-NULL lpThreadId pointer for CreateThread. */
+  worker = CreateThread(NULL,0,loading ? load_bank : play_song,NULL,0,&tid);
+  if (!worker) {
+    DWORD err = GetLastError();
+    char buf[64];
+    wsprintfA(buf,"Cannot start player (error %lu)",err);
+    say(buf);
+  }
   buttons();
 }
 static void scan(int isBank) {
