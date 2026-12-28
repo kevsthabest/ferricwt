@@ -2,7 +2,7 @@ name: Build and Audit FerricWT
 
 on:
   push:
-    branches: [main]
+    branches: [main, ferricplay-01]
   pull_request:
 
 permissions:
@@ -24,8 +24,10 @@ jobs:
           gcc -O2 -Wall -Wextra -Wno-unused-function -fsanitize=address,undefined \
             sf2_test.c -o sf2_test
           ./sf2_test
+          gcc -O2 -Wall -Wextra -Wno-unused-function -fsanitize=address,undefined player_test.c -o player_test
+          ./player_test
 
-      - name: Build Win98 binaries (FERRICWT.VXD, ALIPROBE.EXE, ALISF2.EXE)
+      - name: Build Win98 binaries (FERRICWT.VXD, ALIPROBE.EXE, ALISF2.EXE, FERRICPLAY.EXE)
         run: bash build.sh
 
       - name: Audit Win98 PE/LE headers, imports, and Pentium instructions
@@ -34,6 +36,7 @@ jobs:
           import struct, subprocess, re
 
           expected_dlls = {
+              'FERRICPLAY.EXE': {'kernel32.dll','user32.dll','gdi32.dll','comctl32.dll','shell32.dll'},
               'ALIPROBE.EXE': {'kernel32.dll', 'user32.dll'},
               'ALISF2.EXE':   {'kernel32.dll'},
           }
@@ -43,7 +46,7 @@ jobs:
               opt = pe + 24
               assert struct.unpack_from('<HH', b, opt + 40) == (4, 0), exe
               assert struct.unpack_from('<HH', b, opt + 48) == (4, 0), exe
-              assert struct.unpack_from('<H', b, opt + 68)[0] == 3, exe
+              assert struct.unpack_from('<H', b, opt + 68)[0] == (2 if exe == 'FERRICPLAY.EXE' else 3), exe
               assert struct.unpack_from('<H', b, opt + 70)[0] == 0, exe
               imp = subprocess.check_output(['i686-w64-mingw32-objdump', '-p', exe], text=True)
               dlls = re.findall(r'DLL Name:\s*(\S+)', imp)
@@ -72,10 +75,18 @@ jobs:
 
       - name: Package FerricWT artifact
         run: |
-          zip -j FerricWT-ci.zip FERRICWT.VXD ALIPROBE.EXE ALISF2.EXE README.md
+          sha256sum FERRICPLAY.EXE > SHA256SUMS
+          zip -j FerricPlay-0.1.zip FERRICPLAY.EXE FerricPlay.txt SHA256SUMS
+          sha256sum FERRICWT.VXD ALIPROBE.EXE ALISF2.EXE > SHA256SUMS
+          zip -j FerricWT-ci.zip SHA256SUMS FERRICWT.VXD ALIPROBE.EXE ALISF2.EXE README.md
 
       - name: Upload FerricWT artifact
         uses: actions/upload-artifact@v4
         with:
           name: FerricWT-win98
           path: FerricWT-ci.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FerricPlay-win98
+          path: FerricPlay-0.1.zip

@@ -1,0 +1,15 @@
+FerricPlay 0.1 for Windows 98 SE and ALi M5451
+
+Copy FERRICPLAY.EXE to C:\FWT and run it. Leave the installed
+FERRICWT.VXD 0.2.0 in place. Close ALISF2 before using FerricPlay.
+
+Banks come from C:\SF2. SC55.SF2 is selected if present.
+Choose Folder... to change C:\MUSIC. FerricPlay.ini beside the EXE
+remembers the folder. Select a .MID and press Play or double-click it.
+Stop or change banks to end playback. Volume affects only synth voices.
+
+Hardware check
+Play C:\WINDOWS\MEDIA\CANYON.MID to completion with SC55.
+During playback also play C:\FWT\FLINT.WAV in the stock wave player.
+Switch to YAMAHA.SF2, play another MIDI and close mid-song.
+Check for clean mixing, immediate silence on close and no hang.
