@@ -30,10 +30,18 @@ i686-w64-mingw32-gcc $CFLAGS -Wl,--entry,_start@0 -Wl,--subsystem,console -s fwc
 i686-w64-mingw32-gcc $CFLAGS -Wl,--entry,_start@0 -Wl,--subsystem,console -s vmwatch.c -lwinmm -luser32 -lkernel32 -o VMWATCH.EXE
 nasm -f bin vmdos.asm -o VMDOS.COM
 
+# Separate DOS-session MIDI candidate, never linked into FERRICWT.
+i686-w64-mingw32-gcc $CFLAGS -c mpu_entry.S -o mpu_entry.o
+i686-w64-mingw32-gcc $CFLAGS -c mpuvxd.c -o mpuvxd.o
+i686-w64-mingw32-ld -T ferricwt.ld --image-base 0x10000 --dynamicbase --nxcompat \
+  -e _mpu_control mpu_entry.o mpuvxd.o -o ferrimpu.pe
+python3 pe2vxd.py --static ferrimpu.pe FERRIMPU.VXD FERRIMPU
+i686-w64-mingw32-gcc $CFLAGS -Wl,--entry,_start@0 -Wl,--subsystem,console -s fmpu.c -lwinmm -luser32 -lkernel32 -o FMPU.EXE
+
 # 4. Normalize PE headers of Win32 tools to Win98 OS/Subsys 4.0
 python3 - <<'PY'
 import struct
-for name in ('ALIPROBE.EXE', 'ALISF2.EXE', 'FERRICPLAY.EXE','FWHOST.EXE','FWCHECK.EXE','VMWATCH.EXE'):
+for name in ('ALIPROBE.EXE', 'ALISF2.EXE', 'FERRICPLAY.EXE','FWHOST.EXE','FWCHECK.EXE','VMWATCH.EXE','FMPU.EXE'):
     b = bytearray(open(name, 'rb').read())
     pe = struct.unpack_from('<I', b, 60)[0]
     opt = pe + 24

@@ -8,11 +8,11 @@
 #define MPU_SILENCE 0x1000000u
 typedef struct {
   u32 queue[MPU_DEPTH], head, count, overruns;
-  u8 uart, ack, status, first, partial, silence;
+  u8 uart, ack, status, first, partial, silence, gm;
 } VmMpu;
 static void mpu_reset(VmMpu *m) {
   m->head=m->count=0;
-  m->uart=m->ack=m->status=m->partial=0;
+  m->gm=m->uart=m->ack=m->status=m->partial=0;
   m->silence=1;
 }
 static void mpu_command(VmMpu *m,u8 cmd) {
@@ -31,6 +31,25 @@ static void mpu_data(VmMpu *m,u8 b) {
   if (!m->uart) return;
   if (b==0xff) { mpu_reset(m); m->uart=1; return; }
   if (b>=0xf8) return;
+  /* Universal non-realtime GM System On. Ignore interleaved clocks. */
+  if (b==0xf0) {
+    m->status=m->partial=0;
+    m->gm=1;
+    return;
+  }
+  if (m->gm) {
+    if (m->gm==5 && b==0xf7) {
+      mpu_reset(m);
+      m->uart=1;
+      return;
+    }
+    if ((m->gm==1 && b==0x7e) || (m->gm==2 && b<128) ||
+        (m->gm==3 && b==9) || (m->gm==4 && b==1)) {
+      ++m->gm;
+      return;
+    }
+    m->gm=0;
+  }
   if (b&128) {
     m->status=b<0xf0 ? b : 0;
     m->partial=0;
