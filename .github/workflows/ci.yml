@@ -40,9 +40,9 @@ jobs:
 
           expected_dlls = {
               'OPLFAST.DLL': set(),
-              'FAMFM.EXE': {'kernel32.dll','user32.dll','shell32.dll','winmm.dll','gdi32.dll','oplfast.dll'},
+              'FAMFM.EXE': {'kernel32.dll','user32.dll','shell32.dll','winmm.dll','gdi32.dll','oplfast.dll','comctl32.dll'},
               'FMBENCH.EXE': {'kernel32.dll','user32.dll','oplfast.dll'},
-              'FAM.EXE': {'kernel32.dll','user32.dll','advapi32.dll','shell32.dll','winmm.dll','gdi32.dll'},
+              'FAM.EXE': {'kernel32.dll','user32.dll','advapi32.dll','shell32.dll','winmm.dll','gdi32.dll','comctl32.dll'},
               'FMPU.EXE': {'kernel32.dll','user32.dll','winmm.dll'},
               'VMWATCH.EXE': {'kernel32.dll','user32.dll','winmm.dll'},
               'FWHOST.EXE': {'kernel32.dll','user32.dll'},

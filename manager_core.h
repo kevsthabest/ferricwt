@@ -45,3 +45,22 @@ static int consume(Router *r,const FmBatch *p,void (*play)(u32)) {
   r->mode=p->active?DOS_MIDI:IDLE;
   return 1;
 }
+static int vol_clamp(int pct) {
+  if (pct<0) return 0;
+  if (pct>100) return 100;
+  return pct;
+}
+static u32 vol_to_atten(int pct) {
+  pct=vol_clamp(pct);
+  return pct ? (u32)(100-pct) : 255u;
+}
+static int winmm_to_pct(u32 vol) {
+  u32 avg=((vol&0xffffu)+(vol>>16))>>1;
+  u32 pct=(avg*100u+32767u)/65535u;
+  return vol_clamp((int)pct);
+}
+static u32 pct_to_winmm(int pct) {
+  u32 s=((u32)vol_clamp(pct)*65535u+50u)/100u;
+  return s|(s<<16);
+}
+

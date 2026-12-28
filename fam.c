@@ -4,10 +4,11 @@
 #include "wt_engine.h"
 #include <shellapi.h>
 #include <mmsystem.h>
+#include <commctrl.h>
 #include "manager_core.h"
 
-enum { BANK=101, AUTO, RELEASE, EXIT_APP, HIDE_APP, TRAY=WM_APP+1 };
-static HWND win, banks, status, meter, counts, more, autostart, release;
+enum { BANK=101, VOL, AUTO, RELEASE, EXIT_APP, HIDE_APP, TRAY=WM_APP+1 };
+static HWND win, banks, status, meter, counts, more, volBar, volText, autostart, release;
 static NOTIFYICONDATAA icon;
 static UINT restartShell;
 static BOOL inTray;
@@ -20,7 +21,7 @@ static CRITICAL_SECTION lock;
 static HANDLE worker, mpu=INVALID_HANDLE_VALUE;
 static Sf2Bank bank;
 static SynthState synth;
-static int saveBank, failed, shutting;
+static int saveBank, saveVol, volDirty, volPct=100, failed, shutting;
 static DWORD bridgeError;
 static const char *bridge="Waiting for bank";
 
@@ -147,11 +148,27 @@ static void choose(void) {
   else SendMessageA(banks,CB_SELECTSTRING,-1,(LPARAM)(path+7));
 }
 
+static void apply_volume_locked(int pct,int persist) {
+  pct=vol_clamp(pct);
+  volPct=pct;
+  InterlockedExchange(&master_atten,(LONG)vol_to_atten(pct));
+  if (persist) saveVol=1;
+  if (router.mode==WINDOWS_MIDI || router.mode==DOS_MIDI) {
+    for (u8 c=0;c<16;++c) synth_update_ch_vol_pan(&synth,c);
+  }
+}
+
 /* Same window class and packet ABI as the hardware-tested FWHOST. */
 static LRESULT midi(UINT msg,WPARAM w,LPARAM l) {
   LRESULT response=0;
   EnterCriticalSection(&lock);
-  if (msg==0x470 && w==3 && router.mode==IDLE) {
+  if (msg==0x47a) {
+    response=(LRESULT)((pct_to_winmm(volPct)&0xffffu)|0x10000u);
+  } else if (msg==0x47b) {
+    apply_volume_locked(winmm_to_pct((u32)l),1);
+    volDirty=1;
+    response=1;
+  } else if (msg==0x470 && w==3 && router.mode==IDLE) {
     poll_dos();
     response=connect_windows(&router);
     if (response) {
@@ -218,6 +235,19 @@ static void settext(HWND h,const char *s) {
   GetWindowTextA(h,old,sizeof old);
   if (lstrcmpA(old,s)) SetWindowTextA(h,s);
 }
+static void show_volume(int pct) {
+  char buf[16];
+  if (pct<=0) lstrcpyA(buf,"Mute");
+  else wsprintfA(buf,"%d%%",pct);
+  settext(volText,buf);
+  if (SendMessageA(volBar,TBM_GETPOS,0,0)!=pct)
+    SendMessageA(volBar,TBM_SETPOS,TRUE,pct);
+}
+static void write_volume_ini(int pct) {
+  char buf[16];
+  wsprintfA(buf,"%d",vol_clamp(pct));
+  WritePrivateProfileStringA("Manager","Volume",buf,ini);
+}
 static void refresh(void) {
 #ifdef FERRIC_FM
   fmDisplay();
@@ -228,16 +258,20 @@ static void refresh(void) {
   DWORD n=0;
   EnterCriticalSection(&lock);
   Router r=router;
-  int save=saveBank, bad=failed;
+  int save=saveBank, saveV=saveVol, dirtyV=volDirty, vp=volPct, bad=failed;
   if (save) { lstrcpyA(name,saved); saveBank=0; }
+  saveVol=0;
+  volDirty=0;
   DWORD err=bridgeError;
   const char *msg=bridge;
   int live=r.mode!=LOADING && r.mode!=EMPTY && visible &&
     DeviceIoControl(g_vxd,IOCTL_FERRICWT_PROBE,NULL,0,&p,sizeof p,&n,NULL)
     && n==sizeof p && p.magic==FERRICWT_MAGIC && p.found;
   LeaveCriticalSection(&lock);
+  if (dirtyV) show_volume(vp);
   if (save && !WritePrivateProfileStringA("Manager","Bank",name,ini))
     MessageBoxA(win,"Could not save the SoundFont selection beside the EXE.",title,MB_OK);
+  if (saveV) write_volume_ini(vp);
   EnableWindow(banks,available(&r));
   settext(release,r.mode==EMPTY?"&Retry bank":"&Reset MIDI");
   EnableWindow(release,r.mode==DOS_MIDI || r.mode==IDLE || r.mode==EMPTY);
@@ -285,6 +319,7 @@ static void shutdown(void) {
   vxd_free_all();
   vxd_close();
   if (saveBank) WritePrivateProfileStringA("Manager","Bank",saved,ini);
+  if (saveVol) write_volume_ini(volPct);
   PostQuitMessage(0);
 }
 
@@ -292,9 +327,19 @@ static void scan(void);
 static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
   if (restartShell && msg==restartShell && !shutting) { tray(); return 0; }
   switch(msg) {
-    case 0x470: case 0x477: case 0x479:
+    case 0x470: case 0x477: case 0x479: case 0x47a: case 0x47b:
       return shutting?0:midi(msg,w,l);
     case WM_TIMER: if (!shutting) refresh(); return 0;
+    case WM_HSCROLL:
+      if (!shutting && (HWND)l==volBar) {
+        int pos=vol_clamp((int)SendMessageA(volBar,TBM_GETPOS,0,0));
+        int persist=LOWORD(w)!=TB_THUMBTRACK;
+        EnterCriticalSection(&lock);
+        apply_volume_locked(pos,persist);
+        LeaveCriticalSection(&lock);
+        show_volume(pos);
+      }
+      return 0;
     case TRAY:
       if (l==WM_LBUTTONUP) restore();
       if (l==WM_RBUTTONUP) {
@@ -377,18 +422,23 @@ static void layout(void) {
   meter=control("STATIC","",0,24,92,318,18,0);
   counts=control("STATIC","",0,24,115,318,18,0);
   more=control("STATIC","",0,24,138,318,18,0);
+  control("STATIC","&Volume",0,14,184,56,20,0);
+  volBar=control(TRACKBAR_CLASSA,"",TBS_NOTICKS,74,178,230,28,VOL);
+  SendMessageA(volBar,TBM_SETRANGE,TRUE,MAKELONG(0,100));
+  SendMessageA(volBar,TBM_SETPAGESIZE,0,10);
+  volText=control("STATIC","100%",SS_RIGHT,308,184,44,20,0);
 #ifdef FERRIC_FM
-  fmLabel=control("STATIC","FM volume",0,16,181,112,20,0);
-  control("BUTTON","-",0,128,175,26,26,201);
-  control("BUTTON","+",0,156,175,26,26,202);
-  control("BUTTON","Test FM",0,190,175,76,26,203);
-  control("BUTTON","Reset FM",0,272,175,80,26,204);
-  fmState=control("STATIC","FM starting...",0,16,207,338,38,0);
-  int y=250;
+  fmLabel=control("STATIC","FM volume",0,16,215,112,20,0);
+  control("BUTTON","-",0,128,209,26,26,201);
+  control("BUTTON","+",0,156,209,26,26,202);
+  control("BUTTON","Test FM",0,190,209,76,26,203);
+  control("BUTTON","Reset FM",0,272,209,80,26,204);
+  fmState=control("STATIC","FM starting...",0,16,241,338,38,0);
+  int y=284;
 #else
-  autostart=control("BUTTON","Start with &Windows",BS_CHECKBOX,14,181,330,21,AUTO);
+  autostart=control("BUTTON","Start with &Windows",BS_CHECKBOX,14,215,330,21,AUTO);
   SendMessageA(autostart,BM_SETCHECK,startup_state()==1,0);
-  int y=214;
+  int y=248;
 #endif
   control("BUTTON","&Hide to tray",0,14,y,106,29,HIDE_APP);
   release=control("BUTTON","&Reset MIDI",0,130,y,106,29,RELEASE);
@@ -449,8 +499,9 @@ void __stdcall start(void) {
     MessageBoxA(NULL,"Synth busy or FERRICWT.VXD unavailable.",title,MB_OK);
     ExitProcess(1);
   }
+  InitCommonControls();
   DWORD style=WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX;
-  RECT r={0,0,366,257};
+  RECT r={0,0,366,291};
 #ifdef FERRIC_FM
   r.bottom+=36;
 #endif
@@ -459,6 +510,9 @@ void __stdcall start(void) {
     r.right-r.left,r.bottom-r.top,NULL,NULL,wc.hInstance,NULL);
   if (!win) { vxd_close(); ExitProcess(1); }
   layout();
+  int savedVol=vol_clamp((int)GetPrivateProfileIntA("Manager","Volume",100,ini));
+  apply_volume_locked(savedVol,0);
+  show_volume(savedVol);
   scan();
   icon.cbSize=88; /* ANSI v1 layout through szTip[64] */
   icon.hWnd=win;
