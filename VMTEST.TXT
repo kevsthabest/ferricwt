@@ -1,0 +1,44 @@
+Windows 98 SE DOS session audio / Stage A
+No driver installation, changes to the MIDI mapper or boot edits.
+Keep the accepted FERRICWT.VXD, FERRICWT.DRV and FWHOST.
+Never run D71AUDIO, JLOAD, HDPMI or native VSBHDA in Windows.
+
+Extract to C:\VMTEST. In a fresh windowed MS-DOS Prompt:
+  C:
+  CD \VMTEST
+  VER > BOX.TXT
+  ECHO BLASTER=%BLASTER% >> BOX.TXT
+  VMDOS >> BOX.TXT
+The default check needs Windows 4.x, DOS 7.10 and advertised 32-bit
+DPMI. It performs no port accesses and does not enter protected mode.
+If refused, stop and return BOX.TXT. Do not set BLASTER manually.
+
+In Windows, check Device Manager for legacy audio resources and conflicts.
+Collect the resource details and existing MIDI preference. Start FWHOST
+with SC55. In a second prompt in this directory start:
+  VMWATCH > WATCH.TXT
+The Win32 tool lists MIDI devices and samples the existing VxD for 60 s.
+Leave the first five seconds idle. Keep both prompts windowed.
+Only after review, with no other audio clients and confirmed legacy
+resources at the indicated addresses, try the matching optional commands
+in the first prompt. Otherwise skip that command and report the missing
+resource. These are active port operations and may reach physical hardware.
+  VMDOS /SB > DSP.TXT
+  VMDOS /MPU > MPU.TXT
+/SB resets the DSP at 220h and queries version, with no DMA playback.
+/MPU resets 330h, requests UART mode, then sends a short isolated tone
+only after both acknowledgements. It leaves the device in UART mode.
+Record times, audible result and host connection indication. Stop on
+hang, stuck tone or unusual behavior. Close the prompt and host if needed.
+Do not retry failed handshakes in the same session.
+
+If both devices respond, repeat monitoring into GAME.TXT with a known
+protected-mode game using its matching legacy settings. Capture its
+effects-only and MIDI-only results separately before testing both.
+Exit the game before monitoring ends and check for residual voices.
+Return the logs and listening results. No MIDI files are included.
+START masks are hex. Bit 0 is the stock wave channel. Bits 16..31 are
+the FerricWT range. Final column counts simultaneous observations.
+Sampling can miss brief activity. A mask cannot identify the caller.
+A handshake alone does not establish audio playback or FerricWT routing.
+This kit installs no port trap. vmmpu.h is tested off-machine only.

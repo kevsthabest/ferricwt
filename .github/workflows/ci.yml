@@ -17,7 +17,7 @@ jobs:
       - name: Install MinGW-w64 i686 toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-mingw-w64-i686
+          sudo apt-get install -y gcc-mingw-w64-i686 nasm
 
       - name: Run host ASan/UBSan unit tests (sf2_core + smf_core)
         run: |
@@ -36,6 +36,7 @@ jobs:
           import struct, subprocess, re
 
           expected_dlls = {
+              'VMWATCH.EXE': {'kernel32.dll','user32.dll','winmm.dll'},
               'FWHOST.EXE': {'kernel32.dll','user32.dll'},
               'FWCHECK.EXE': {'kernel32.dll','user32.dll','winmm.dll'},
               'FERRICPLAY.EXE': {'kernel32.dll','user32.dll','gdi32.dll','comctl32.dll','shell32.dll'},
@@ -104,3 +105,20 @@ jobs:
         with:
           name: FerricWT-M2
           path: M2.zip
+
+      - name: Test DOS session client and virtual UART
+        run: |
+          gcc -O2 -Wall -Wextra -Wno-unused-function -fsanitize=address,undefined vmtest.c -o vmtest
+          ./vmtest
+          gcc -O2 -shared -fPIC vmtest.c -o vmtest.so
+          /tmp/fwt-test/bin/python vmtest.py
+          sha256sum VMDOS.COM VMWATCH.EXE VMTEST.TXT | tee VMTEST.SHA
+          zip -j VMTEST.zip VMDOS.COM VMWATCH.EXE VMTEST.TXT VMTEST.SHA
+          sha256sum VMTEST.zip | tee VMTEST.zip.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DOS-session-audio
+          path: |
+            VMTEST.zip
+            VMTEST.zip.sha256
+          if-no-files-found: error
