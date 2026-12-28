@@ -2,7 +2,7 @@ name: Build and Audit FerricWT
 
 on:
   push:
-    branches: [main, ferricplay-01]
+    branches: [main]
   pull_request:
 
 permissions:
