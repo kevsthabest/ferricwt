@@ -56,10 +56,14 @@ def run(arg,case='normal'):
 assert run('')==(0,[],[])
 assert run(' /MPU','dos')==(1,[],[])
 assert run(' /SB','nodpmi')==(1,[],[])
-assert run(' /SBX')==(1,[],[])
+assert run(' \t  ')==(0,[],[])
+for bad in (' /SBX',' /MPUX ',' /SB /MPU',' /MPU\tX ',' /S B ',' /MP '):
+    assert run(bad)==(1,[],[]),bad
 assert run(' /MPU','absent')[:2]==(1,[])
 assert run(' /SB','absent')[0]==1
-assert run(' /sb')[:2]==(0,[(0x226,1),(0x226,0),(0x22c,225)])
-assert run(' /mpu')[0]==0
-assert [lib.take() for _ in range(4)]==[0x1000000,0x403c90,0x3c80,0]
+for arg in (' /sb',' /sb ',' /SB ','\t/Sb\t  '):
+    assert run(arg)[:2]==(0,[(0x226,1),(0x226,0),(0x22c,225)]),arg
+for arg in (' /mpu',' /mpu ',' /MPU ',' \t/MpU  \t'):
+    assert run(arg)[0]==0,arg
+    assert [lib.take() for _ in range(4)]==[0x1000000,0x403c90,0x3c80,0],arg
 print('VMDOS instruction tests and C UART integration passed')

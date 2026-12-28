@@ -21,11 +21,28 @@ call print
 xor cx,cx
 mov cl,[80h]
 mov si,81h
+cld
+; COMMAND.COM may leave whitespace before a removed redirection.
+; Trim within the counted PSP tail before exact switch validation.
+mov di,si
+add di,cx
+trim:
+jcxz passive
+dec di
+cmp byte [di],' '
+je shorter
+cmp byte [di],9
+jne skip
+shorter:
+dec cx
+jmp trim
 skip:
 jcxz passive
 lodsb
 dec cx
 cmp al,' '
+je skip
+cmp al,9
 je skip
 cmp al,'/'
 jne usage
