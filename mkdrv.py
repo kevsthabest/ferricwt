@@ -10,9 +10,9 @@ sym={n:int(a,16) for a,t,n in (x.split() for x in subprocess.check_output(['nm',
 exports=['wep','driverproc','modmessage']
 entries=bytes([3,1])+b''.join(pack('BH',1,sym[k]) for k in exports)+b'\0\0'
 names=b''.join(string(k.upper())+pack('H',i) for i,k in enumerate(['FERRICWT']+exports))+b'\0'
-imports=string('USER')+string('MMSYSTEM')
-fix=pack('H',4)
-for label,mod,target in [('dsfix',0,2),('findfix',1,50),('sendfix',1,111),('callbackfix',2,31)]:
+imports=b'\0'+string('USER')+string('MMSYSTEM')
+fix=pack('H',6)
+for label,mod,target in [('dsfix',0,2),('findfix',1,50),('postfix',1,110),('openfix',1,111),('sendfix',1,111),('callbackfix',2,31)]:
     off=sym[label]
     assert code[off:off+2]==b'\xff\xff'
     fix+=pack('BBHHH',3 if mod else 2,int(bool(mod)),off,mod or target,target if mod else 0)
@@ -30,10 +30,10 @@ struct.pack_into('<9H',hdr,28,2,2,0,64,80,rnt,modtab,modtab+4,0)
 hdr[50]=4
 hdr[54]=2
 hdr[62:64]=pack('H',0x030a)
-tail=bytes(4)+names+pack('HH',0,5)+imports+entries
+tail=bytes(4)+names+pack('HH',1,6)+imports+entries
 start=len(align(mz+hdr+bytes(16)+tail))
 body=align(code+fix)
-segments=pack('8H',start//16,len(code),0x1c0,len(code),(start+len(body))//16,32,0x61,32)
+segments=pack('8H',start//16,len(code),0x140,len(code),(start+len(body))//16,32,0x61,32)
 image=align(mz+hdr+segments+tail)+body+bytes(32)
 assert image[64+ent:64+ent+len(entries)]==entries
 assert image[start:start+len(code)]==code and len(code)<65536

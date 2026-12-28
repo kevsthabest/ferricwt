@@ -1,9 +1,9 @@
-FerricWT Milestone 2 / first hardware candidate
+FerricWT Milestone 2 / second hardware candidate
 Review before staging. No VxD replacement. No default mapper change.
 
 Neon: review NE fixups, USER/MMSYSTEM ordinals, Win16 packed structures,
 Pascal stack cleanup, callback reentry and synchronous cross-bitness
-SendMessage. Test client callbacks separately. The emulation test uses
+SendMessage on open/close only. Data/reset use PostMessage with session IDs. The emulation test uses
 stub APIs and cannot verify the Windows loader or Win16 lock behavior.
 
 Luna: keep a DOS recovery route. Back up SYSTEM.INI and any existing
@@ -14,7 +14,9 @@ entries including [386Enh]. Reboot. If boot fails restore backups from DOS.
 Run FWCHECK > BEFORE.TXT. Expect enumeration but open failure without host.
 Start FWHOST, wait for Ready, then FWCHECK > AFTER.TXT. Expect open,
 one 2.5 second tone, reset and close returning zero. Check ALIPROBE
-during tone and after reset. Switch to YAMAHA while idle and repeat.
+during tone and after reset. Expect all three MOM flags = 1 and callback
+operations = 0. Repeat after restarting the host. Check a rapid reopen
+for stray notes. Try opening while a bank loads (expect quick refusal). Switch to YAMAHA while idle and repeat.
 If absent, capture SYSTEM.INI drivers section and BEFORE.TXT. If blocked
 or hanging, record host status and last printed line. Stop testing there.
 Then select FerricWT explicitly in a MIDI client, test a full song,
@@ -26,5 +28,5 @@ One client. Start host manually before clients, close clients first.
 The host owns DMA until exit, including between clients. Do not run
 older FerricPlay/ALISF2 alongside it. Only rebuilt tools share the lock.
 Closing host silences synth. A client crash can require host exit and
-a reboot to clear stale driver state. No arbitrary SysEx synthesis,
+restart to release the active client. No arbitrary SysEx synthesis,
 only GM System On reset. No device mixer or native streaming support.

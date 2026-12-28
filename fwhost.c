@@ -13,37 +13,73 @@ static void unload(void) {
   reset();
   vxd_free_all();
 }
-static void select_bank(void) {
-  char path[MAX_PATH]="C:\\SF2\\";
-  int idx=SendMessageA(combo,CB_GETCURSEL,0,0);
-  if (active || busy || idx<0) return;
-  busy=1;
+static HANDLE loader;
+static char path[MAX_PATH];
+static WORD session;
+static DWORD WINAPI load_bank(void *unused) {
+  (void)unused;
   unload();
-  SetWindowTextA(label,"Loading bank...");
-  UpdateWindow(label);
-  if (SendMessageA(combo,CB_GETLBTEXTLEN,idx,0)<MAX_PATH-7) {
-    SendMessageA(combo,CB_GETLBTEXT,idx,(LPARAM)(path+7));
-    u32 size;
-    u8 *data=read_entire_file(path,&size);
-    if (data) {
-      ready=sf2_parse(data,size,&bank) && upload_sf2_samples(data,&bank,0);
-      VirtualFree(data,0,MEM_RELEASE);
-    }
+  u32 size;
+  u8 *data=read_entire_file(path,&size);
+  if (data) {
+    ready=sf2_parse(data,size,&bank) && upload_sf2_samples(data,&bank,0);
+    VirtualFree(data,0,MEM_RELEASE);
   }
   if (!ready) unload();
-  SetWindowTextA(label,ready?"Ready for MIDI":"Cannot load bank. Pick another.");
-  busy=0;
+  return 0;
+}
+static void join_loader(void) {
+  if (!loader) return;
+  WaitForSingleObject(loader,INFINITE);
+  CloseHandle(loader);
+  loader=NULL;
+}
+static void select_bank(void) {
+  int idx=SendMessageA(combo,CB_GETCURSEL,0,0);
+  if (active || busy || idx<0) return;
+  lstrcpyA(path,"C:\\SF2\\");
+  if (SendMessageA(combo,CB_GETLBTEXTLEN,idx,0)>=MAX_PATH-7) return;
+  SendMessageA(combo,CB_GETLBTEXT,idx,(LPARAM)(path+7));
+  busy=1;
+  EnableWindow(combo,FALSE);
+  SetWindowTextA(label,"Loading bank...");
+  DWORD tid=0;
+  loader=CreateThread(NULL,0,load_bank,NULL,0,&tid);
+  if (!loader) {
+    DWORD err=GetLastError();
+    char line[96];
+    wsprintfA(line,"Cannot start bank loader (error %lu)",err);
+    unload();
+    SetWindowTextA(label,line);
+    EnableWindow(combo,TRUE);
+    busy=0;
+  }
 }
 static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
   switch(msg) {
+    case WM_TIMER:
+      if (loader && WaitForSingleObject(loader,0)==WAIT_OBJECT_0) {
+        join_loader();
+        busy=0;
+        EnableWindow(combo,TRUE);
+        SetWindowTextA(label,ready?"Ready for MIDI":"Cannot load bank. Pick another.");
+      }
+      return 0;
+    case WM_USER+0x77:
+    case WM_USER+0x79:
     case WM_USER+0x70:
-      if (!ready || busy) return 0;
+      if (busy || !ready) return 0;
+      if (msg!=WM_USER+0x70) {
+        if (w!=session) return 0;
+        w=msg-0x470;
+      } else if (w!=3 && (w!=4 || (WORD)l!=session)) return 0;
       if (w==3 && !active) {
         active=1;
         reset();
         EnableWindow(combo,FALSE);
         SetWindowTextA(label,"MIDI client connected");
-        return 1;
+        if (!++session) ++session;
+        return session;
       }
       if (!active) return 0;
       if (w==7) {
@@ -71,6 +107,8 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
       if (!w) return 0;
       /* fall through */
     case WM_DESTROY:
+      InterlockedExchange(&g_abort,1);
+      join_loader();
       unload();
       vxd_close();
       PostQuitMessage(0);
@@ -102,13 +140,17 @@ void __stdcall start(void) {
   HANDLE search=FindFirstFileA("C:\\SF2\\*.SF2",&f);
   if (search!=INVALID_HANDLE_VALUE) {
     do {
-      if (!(f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+      int len=lstrlenA(f.cFileName);
+      if (!(f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && len>4 &&
+          !lstrcmpiA(f.cFileName+len-4,".SF2"))
         SendMessageA(combo,CB_ADDSTRING,0,(LPARAM)f.cFileName);
     } while (FindNextFileA(search,&f));
     FindClose(search);
   }
   int idx=SendMessageA(combo,CB_FINDSTRINGEXACT,-1,(LPARAM)"SC55.SF2");
   SendMessageA(combo,CB_SETCURSEL,idx<0?0:idx,0);
+  session=(WORD)GetTickCount();
+  if (!SetTimer(h,1,100,NULL)) { DestroyWindow(h); ExitProcess(1); }
   ShowWindow(h,SW_SHOW);
   select_bank();
   while (GetMessageA(&m,NULL,0,0)>0) {

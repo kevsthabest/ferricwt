@@ -38,6 +38,7 @@ drvend:
 .equ inst,22
 .equ flags16,26
 .equ host,28
+.equ session,30
 modmessage:
  push bp
  mov bp,sp
@@ -52,7 +53,21 @@ dsfix: .word 0xffff
  cmp bx,1
  je count
  cmp bx,0x64
- jae ok
+ jb normal
+ cmp bx,0x67
+ jbe ok
+ cmp bx,0x801
+ je ok
+ jmp unsupported
+normal:
+ cmp bx,9
+ ja unsupported
+ cmp bx,5
+ je unsupported
+ cmp bx,6
+ je unsupported
+ test bx,bx
+ jz unsupported
  cmp word ptr [bp+20],0
  jne badid
  cmp bx,2
@@ -61,6 +76,9 @@ dsfix: .word 0xffff
  je open
  cmp word ptr [host],0
  je invalid
+ mov ax,[session]
+ cmp ax,[bp+14]
+ jne invalid
  cmp bx,4
  je close
  cmp bx,7
@@ -69,6 +87,7 @@ dsfix: .word 0xffff
  je send
  cmp bx,8
  je sysex
+unsupported:
  mov ax,8
  jmp out
 count:
@@ -86,8 +105,7 @@ copy:
  cs rep movsb
  jmp ok
 open:
- cmp word ptr [host],0
- jne busy
+ # Re-find the host on every open. A live host arbitrates ownership.
  push cs
  push offset classname
  push 0
@@ -96,13 +114,22 @@ open:
 findfix: .word 0xffff,0
  or ax,ax
  jz missing
- mov [host],ax
- mov bx,3
- call dispatch
- cmp ax,1
- jne refused
+ push ax
+ push ax
+ push 0x470
+ push 3
+ push 0
+ push 0
+ .byte 0x9a
+openfix: .word 0xffff,0
+ pop dx
+ test ax,ax
+ jz busy
+ mov [host],dx
+ mov [session],ax
  les di,[bp+14]
- mov dword ptr es:[di],1
+ movzx eax,ax
+ mov es:[di],eax
  les di,[bp+10]
  mov ax,es:[di]
  mov [handle],ax
@@ -114,8 +141,6 @@ findfix: .word 0xffff,0
  mov [flags16],ax
  mov bx,0x3c7
  jmp notify
-refused:
- mov word ptr [host],0
 busy:
  mov ax,4
  jmp out
@@ -130,12 +155,18 @@ invalid:
  jmp out
 send:
  call dispatch
- cmp ax,1
- je ok
+ test ax,ax
+ jnz ok
+post_failed:
  mov ax,1
  jmp out
 close:
- call dispatch
+ push word ptr [host]
+ push 0x470
+ push 4
+ push 0
+ push word ptr [session]
+ call sync
  mov word ptr [host],0
  mov bx,0x3c8
  jmp notify
@@ -155,6 +186,8 @@ sysex:
  jne complete
  mov bx,9
  call dispatch
+ test ax,ax
+ jz post_failed
 complete:
  les di,[bp+10]
  and word ptr es:[di+16],0xfffb
@@ -192,17 +225,19 @@ out:
  pop bp
  retf 16
 dispatch:
+ # Timer path. Only post scalar data, never pointers.
  push word ptr [host]
- push 0x470
+ add bx,0x470
  push bx
+ push word ptr [session]
  xor eax,eax
- cmp bx,7
+ cmp bx,0x477
  jne packet
  mov eax,[bp+10]
 packet:
  push eax
  .byte 0x9a
-sendfix: .word 0xffff,0
+postfix: .word 0xffff,0
  ret
 classname: .asciz "FerricWT.M2"
 cap:
