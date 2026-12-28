@@ -1,6 +1,7 @@
 /* ferricwt_entry.S - Win98 SE static LE VxD (FERRICWT.VXD) DDB, control
- * dispatch (Sys_Critical_Init, Device_Init, W32_DEVICEIOCONTROL), and
- * port I/O helpers. Linked at offset 0 of Object 1 via ferricwt.ld. */
+ * dispatch (Sys_Critical_Init, Device_Init, System_Exit, W32_DEVICEIOCONTROL),
+ * VMM _PageAllocate/_PageFree thunks, and port I/O helpers.
+ * Linked at offset 0 of Object 1 via ferricwt.ld. */
 .intel_syntax noprefix
 
 .section .ddb,"awx"
@@ -9,7 +10,7 @@ _FERRICWT_DDB:
     .long 0                     /* +0x00 DDB_Next */
     .word 0x0400                /* +0x04 DDB_SDK_Version (Win95/98) */
     .word 0                     /* +0x06 DDB_Req_Device_Number (undefined) */
-    .byte 0, 1                  /* +0x08 DDB_Dev_Major_Version, Minor */
+    .byte 0, 2                  /* +0x08 DDB_Dev_Major_Version, Minor */
     .word 0                     /* +0x0A DDB_Flags */
     .ascii "FERRICWT"           /* +0x0C DDB_Name (8 bytes) */
     .long 0x80000000            /* +0x14 DDB_Init_Order (Undefined_Init_Order) */
@@ -52,8 +53,17 @@ _ferricwt_control:
     clc
     ret
 2:
-    cmp eax, 0x23               /* W32_DEVICEIOCONTROL (ESI -> DIOCParams) */
+    cmp eax, 5                  /* System_Exit */
     jne 3f
+    pushad
+    cld
+    call _ferricwt_shutdown
+    popad
+    clc
+    ret
+3:
+    cmp eax, 0x23               /* W32_DEVICEIOCONTROL (ESI -> DIOCParams) */
+    jne 4f
     push ebx
     push ecx
     push edx
@@ -72,8 +82,57 @@ _ferricwt_control:
     pop ebx
     clc
     ret
-3:
+4:
     clc
+    ret
+
+/* VMM cdecl services via VMMJmp (service | 0x8000) */
+.globl _vx_page_allocate
+_vx_page_allocate:
+    int 0x20
+    .long 0x00018053            /* VMMJmp _PageAllocate (0x00010053) */
+
+.globl _vx_page_free
+_vx_page_free:
+    int 0x20
+    .long 0x00018055            /* VMMJmp _PageFree (0x00010055) */
+
+/* u32 irq_save(void) / void irq_restore(u32 flags) */
+.globl _irq_save
+_irq_save:
+    pushfd
+    pop eax
+    cli
+    ret
+
+.globl _irq_restore
+_irq_restore:
+    push dword ptr [esp+4]
+    popfd
+    ret
+
+/* u8 io_in8(u32 port) */
+.globl _io_in8
+_io_in8:
+    mov dx, word ptr [esp+4]
+    xor eax, eax
+    in al, dx
+    ret
+
+/* void io_out8(u32 port, u32 val) */
+.globl _io_out8
+_io_out8:
+    mov dx, word ptr [esp+4]
+    mov al, byte ptr [esp+8]
+    out dx, al
+    ret
+
+/* void io_out16(u32 port, u32 val) */
+.globl _io_out16
+_io_out16:
+    mov dx, word ptr [esp+4]
+    mov ax, word ptr [esp+8]
+    out dx, ax
     ret
 
 /* u32 io_in32(u32 port) */

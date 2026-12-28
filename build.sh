@@ -1,36 +1,36 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+CFLAGS="-march=pentium -Os -Wall -Wextra -Wno-unused-function \
+  -fno-builtin -fno-stack-protector -fno-asynchronous-unwind-tables \
+  -fno-unwind-tables -fno-tree-loop-distribute-patterns -nostdlib"
+
 # 1. Build FERRICWT.VXD (static Win98 SE LE VxD)
-i686-w64-mingw32-gcc -march=pentium -Os -Wall -Wextra -Wno-unused-function \
-  -fno-builtin -fno-stack-protector -fno-asynchronous-unwind-tables \
-  -fno-unwind-tables -fno-tree-loop-distribute-patterns \
-  -nostdlib -c ferricwt_entry.S -o ferricwt_entry.o
-i686-w64-mingw32-gcc -march=pentium -Os -Wall -Wextra -Wno-unused-function \
-  -fno-builtin -fno-stack-protector -fno-asynchronous-unwind-tables \
-  -fno-unwind-tables -fno-tree-loop-distribute-patterns \
-  -nostdlib -c ferricwt.c -o ferricwt.o
+i686-w64-mingw32-gcc $CFLAGS -c ferricwt_entry.S -o ferricwt_entry.o
+i686-w64-mingw32-gcc $CFLAGS -c ferricwt.c -o ferricwt.o
 i686-w64-mingw32-ld -T ferricwt.ld --image-base 0x10000 --dynamicbase --nxcompat \
   -e _ferricwt_control ferricwt_entry.o ferricwt.o -o ferricwt.pe
 python3 pe2vxd.py --static ferricwt.pe FERRICWT.VXD FERRICWT
 
 # 2. Build ALIPROBE.EXE (Win98 console tool, 0 MSVCRT, OS/Subsys 4.0)
-i686-w64-mingw32-gcc -march=pentium -Os -Wall -Wextra -Wno-unused-function \
-  -fno-builtin -fno-stack-protector -fno-asynchronous-unwind-tables \
-  -fno-unwind-tables -fno-tree-loop-distribute-patterns \
-  -nostdlib -Wl,--entry,_start@0 -Wl,--subsystem,console \
+i686-w64-mingw32-gcc $CFLAGS -Wl,--entry,_start@0 -Wl,--subsystem,console \
   -s aliprobe.c -lkernel32 -luser32 -o ALIPROBE.EXE
 
-# 3. Normalize PE header of ALIPROBE.EXE to Win98 OS/Subsys 4.0
+# 3. Build ALISF2.EXE (Win98 SF2 + MIDI hardware synth player, 0 MSVCRT, OS/Subsys 4.0)
+i686-w64-mingw32-gcc $CFLAGS -Wl,--entry,_start@0 -Wl,--subsystem,console \
+  -s alisf2.c -lkernel32 -lgcc -o ALISF2.EXE
+
+# 4. Normalize PE headers of Win32 tools to Win98 OS/Subsys 4.0
 python3 - <<'PY'
 import struct
-b = bytearray(open('ALIPROBE.EXE', 'rb').read())
-pe = struct.unpack_from('<I', b, 60)[0]
-opt = pe + 24
-assert b[opt:opt+2] == b'\x0b\x01'
-struct.pack_into('<HH', b, opt + 40, 4, 0)
-struct.pack_into('<HH', b, opt + 48, 4, 0)
-struct.pack_into('<H', b, opt + 70, 0)
-struct.pack_into('<II', b, opt + 72, 262144, 4096)
-open('ALIPROBE.EXE', 'wb').write(b)
+for name in ('ALIPROBE.EXE', 'ALISF2.EXE'):
+    b = bytearray(open(name, 'rb').read())
+    pe = struct.unpack_from('<I', b, 60)[0]
+    opt = pe + 24
+    assert b[opt:opt+2] == b'\x0b\x01', name
+    struct.pack_into('<HH', b, opt + 40, 4, 0)
+    struct.pack_into('<HH', b, opt + 48, 4, 0)
+    struct.pack_into('<H', b, opt + 70, 0)
+    struct.pack_into('<II', b, opt + 72, 262144, 4096)
+    open(name, 'wb').write(b)
 PY

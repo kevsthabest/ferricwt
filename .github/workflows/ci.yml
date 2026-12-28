@@ -19,7 +19,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y gcc-mingw-w64-i686
 
-      - name: Build Win98 binaries (FERRICWT.VXD, ALIPROBE.EXE)
+      - name: Run host ASan/UBSan unit tests (sf2_core + smf_core)
+        run: |
+          gcc -O2 -Wall -Wextra -Wno-unused-function -fsanitize=address,undefined \
+            sf2_test.c -o sf2_test
+          ./sf2_test
+
+      - name: Build Win98 binaries (FERRICWT.VXD, ALIPROBE.EXE, ALISF2.EXE)
         run: bash build.sh
 
       - name: Audit Win98 PE/LE headers, imports, and Pentium instructions
@@ -27,18 +33,23 @@ jobs:
           python3 - <<'PY'
           import struct, subprocess, re
 
-          b = open('ALIPROBE.EXE', 'rb').read()
-          pe = struct.unpack_from('<I', b, 60)[0]
-          opt = pe + 24
-          assert struct.unpack_from('<HH', b, opt + 40) == (4, 0)
-          assert struct.unpack_from('<HH', b, opt + 48) == (4, 0)
-          assert struct.unpack_from('<H', b, opt + 68)[0] == 3
-          assert struct.unpack_from('<H', b, opt + 70)[0] == 0
-          imp = subprocess.check_output(['i686-w64-mingw32-objdump', '-p', 'ALIPROBE.EXE'], text=True)
-          dlls = re.findall(r'DLL Name:\s*(\S+)', imp)
-          assert set(d.lower() for d in dlls) == {'kernel32.dll', 'user32.dll'}
-          dis = subprocess.check_output(['i686-w64-mingw32-objdump', '-d', 'ALIPROBE.EXE'], text=True)
-          assert not re.findall(r'\b(cmov\w+|xmm\d+|movaps|movups|pxor|pand|por|movdqu|movdqa)\b', dis)
+          expected_dlls = {
+              'ALIPROBE.EXE': {'kernel32.dll', 'user32.dll'},
+              'ALISF2.EXE':   {'kernel32.dll'},
+          }
+          for exe, want in expected_dlls.items():
+              b = open(exe, 'rb').read()
+              pe = struct.unpack_from('<I', b, 60)[0]
+              opt = pe + 24
+              assert struct.unpack_from('<HH', b, opt + 40) == (4, 0), exe
+              assert struct.unpack_from('<HH', b, opt + 48) == (4, 0), exe
+              assert struct.unpack_from('<H', b, opt + 68)[0] == 3, exe
+              assert struct.unpack_from('<H', b, opt + 70)[0] == 0, exe
+              imp = subprocess.check_output(['i686-w64-mingw32-objdump', '-p', exe], text=True)
+              dlls = re.findall(r'DLL Name:\s*(\S+)', imp)
+              assert set(d.lower() for d in dlls) == want, (exe, dlls)
+              dis = subprocess.check_output(['i686-w64-mingw32-objdump', '-d', exe], text=True)
+              assert not re.findall(r'\b(cmov\w+|xmm\d+|movaps|movups|pxor|pand|por|movdqu|movdqa)\b', dis), exe
 
           f = open('FERRICWT.VXD', 'rb').read()
           fle = struct.unpack_from('<I', f, 0x3C)[0]
@@ -61,7 +72,7 @@ jobs:
 
       - name: Package FerricWT artifact
         run: |
-          zip -j FerricWT-ci.zip FERRICWT.VXD ALIPROBE.EXE README.md
+          zip -j FerricWT-ci.zip FERRICWT.VXD ALIPROBE.EXE ALISF2.EXE README.md
 
       - name: Upload FerricWT artifact
         uses: actions/upload-artifact@v4
