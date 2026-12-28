@@ -1,0 +1,40 @@
+"""Link the small Win16 MIDI adapter as a fixed single-data NE DLL."""
+import struct, subprocess
+def pack(fmt,*args): return struct.pack('<'+fmt,*args)
+def string(s): return bytes([len(s)])+s.encode('ascii')
+def align(b): return b+bytes(-len(b)%16)
+subprocess.run(['as','--32','midi16.s','-o','midi16.o'],check=True)
+subprocess.run(['ld','-m','elf_i386','-Ttext=0','-e','init','--oformat=binary','midi16.o','-o','midi16.bin'],check=True)
+code=open('midi16.bin','rb').read()
+sym={n:int(a,16) for a,t,n in (x.split() for x in subprocess.check_output(['nm','midi16.o'],text=True).splitlines())}
+exports=['wep','driverproc','modmessage']
+entries=bytes([3,1])+b''.join(pack('BH',1,sym[k]) for k in exports)+b'\0\0'
+names=b''.join(string(k.upper())+pack('H',i) for i,k in enumerate(['FERRICWT']+exports))+b'\0'
+imports=string('USER')+string('MMSYSTEM')
+fix=pack('H',4)
+for label,mod,target in [('dsfix',0,2),('findfix',1,50),('sendfix',1,111),('callbackfix',2,31)]:
+    off=sym[label]
+    assert code[off:off+2]==b'\xff\xff'
+    fix+=pack('BBHHH',3 if mod else 2,int(bool(mod)),off,mod or target,target if mod else 0)
+mz=bytearray(64)
+struct.pack_into('<2sHHHH',mz,0,b'MZ',64,1,0,4)
+mz[24]=64
+mz[60]=64
+hdr=bytearray(64)
+rnt=80+4
+modtab=rnt+len(names)
+ent=modtab+4+len(imports)
+struct.pack_into('<2sBBHH',hdr,0,b'NE',5,1,ent,len(entries))
+struct.pack_into('<HHHHHH',hdr,12,0x8001,2,0,0,sym['init'],1)
+struct.pack_into('<9H',hdr,28,2,2,0,64,80,rnt,modtab,modtab+4,0)
+hdr[50]=4
+hdr[54]=2
+hdr[62:64]=pack('H',0x030a)
+tail=bytes(4)+names+pack('HH',0,5)+imports+entries
+start=len(align(mz+hdr+bytes(16)+tail))
+body=align(code+fix)
+segments=pack('8H',start//16,len(code),0x1c0,len(code),(start+len(body))//16,32,0x61,32)
+image=align(mz+hdr+segments+tail)+body+bytes(32)
+assert image[64+ent:64+ent+len(entries)]==entries
+assert image[start:start+len(code)]==code and len(code)<65536
+open('FERRICWT.DRV','wb').write(image)
