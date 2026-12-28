@@ -38,10 +38,13 @@ i686-w64-mingw32-ld -T ferricwt.ld --image-base 0x10000 --dynamicbase --nxcompat
 python3 pe2vxd.py --static ferrimpu.pe FERRIMPU.VXD FERRIMPU
 i686-w64-mingw32-gcc $CFLAGS -Wl,--entry,_start@0 -Wl,--subsystem,console -s fmpu.c -lwinmm -luser32 -lkernel32 -o FMPU.EXE
 
+i686-w64-mingw32-gcc $CFLAGS -Wl,--entry,_start@0 -Wl,--subsystem,windows \
+  -s fam.c -lshell32 -ladvapi32 -lwinmm -lgdi32 -luser32 -lkernel32 -lgcc -o FAM.EXE
+
 # 4. Normalize PE headers of Win32 tools to Win98 OS/Subsys 4.0
 python3 - <<'PY'
 import struct
-for name in ('ALIPROBE.EXE', 'ALISF2.EXE', 'FERRICPLAY.EXE','FWHOST.EXE','FWCHECK.EXE','VMWATCH.EXE','FMPU.EXE'):
+for name in ('ALIPROBE.EXE', 'ALISF2.EXE', 'FERRICPLAY.EXE','FWHOST.EXE','FWCHECK.EXE','VMWATCH.EXE','FMPU.EXE','FAM.EXE'):
     b = bytearray(open(name, 'rb').read())
     pe = struct.unpack_from('<I', b, 60)[0]
     opt = pe + 24
@@ -52,3 +55,4 @@ for name in ('ALIPROBE.EXE', 'ALISF2.EXE', 'FERRICPLAY.EXE','FWHOST.EXE','FWCHEC
     struct.pack_into('<II', b, opt + 72, 262144, 4096)
     open(name, 'wb').write(b)
 PY
+
