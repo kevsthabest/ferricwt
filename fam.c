@@ -373,17 +373,11 @@ static void scan(void) {
   if (idx<0) idx=SendMessageA(banks,CB_FINDSTRINGEXACT,-1,(LPARAM)"SC55.SF2");
   SendMessageA(banks,CB_SETCURSEL,idx<0?0:idx,0);
 }
-/* 16-pixel eighth notes for the Win98 notification area. */
+/* Embedded icon resource (fam.ico, ID 1): gold eighth notes on a plum
+ * badge, in 16/24/32/48 so the tray, taskbar and Explorer each get a
+ * size drawn for them. Replaces the runtime-drawn notes. */
 static HICON music_icon(void) {
-  static const WORD rows[]={0,0x000e,0x01fe,0x1ffe,0x1fc2,0x1802,0x1802,0x1802,
-    0x180e,0x181e,0x781e,0xf80c,0xf800,0x7000,0,0};
-  BYTE mask[32],bits[32];
-  for (int i=0;i<16;i++) {
-    mask[2*i]=(BYTE)~(rows[i]>>8);
-    mask[2*i+1]=(BYTE)~rows[i];
-    bits[2*i]=bits[2*i+1]=0;
-  }
-  return CreateIcon(GetModuleHandleA(NULL),16,16,1,1,mask,bits);
+  return LoadIconA(GetModuleHandleA(NULL),MAKEINTRESOURCEA(1));
 }
 void __stdcall start(void) {
   WNDCLASSA wc;
