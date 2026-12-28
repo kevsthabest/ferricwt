@@ -72,10 +72,12 @@ je mpu
 usage:
 mov dx,help
 jmp fail
+%ifndef FM_ONLY
 sbarg:
 cmp cx,2
 je sb
 jmp usage
+%endif
 passive:
 %ifdef FM_ONLY
 call fm_sweep
