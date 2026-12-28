@@ -29,6 +29,7 @@ i686-w64-mingw32-gcc $CFLAGS -Wl,--entry,_start@0 -Wl,--subsystem,console -s fwc
 
 i686-w64-mingw32-gcc $CFLAGS -Wl,--entry,_start@0 -Wl,--subsystem,console -s vmwatch.c -lwinmm -luser32 -lkernel32 -o VMWATCH.EXE
 nasm -f bin vmdos.asm -o VMDOS.COM
+nasm -DFM_ONLY -f bin vmdos.asm -o FMTEST.COM
 
 # Separate DOS-session MIDI candidate, never linked into FERRICWT.
 i686-w64-mingw32-gcc $CFLAGS -c mpu_entry.S -o mpu_entry.o

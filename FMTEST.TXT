@@ -1,0 +1,56 @@
+FerricWT / Windows 98 SE DOS box / FM baseline 01
+No install, reboot, driver update, mapper change or FerricFM trap.
+Use the existing Windows drivers. Leave FAM as found and log its bank
+and status. Close other games and audio players. Record whether any
+other device claims 388h-38Bh. Do not probe unrelated hardware.
+Verify FMTEST.SHA after extraction and before running any tool. Use a new
+C:\FMTEST folder. Keep all three captures from the same DOS session.
+Do not run these tools in standalone DOS.
+
+1. Windowed MS-DOS Prompt, read-only port sweep
+   C:
+   CD \FMTEST
+   VER > BOX.TXT
+   ECHO BLASTER=%BLASTER% >> BOX.TXT
+   FMTEST > READ.TXT
+   TYPE READ.TXT
+Expect four hex bytes for 388h, 389h, 38Ah, 38Bh in order. No port
+writes. VMDOS with no arguments remains a check with no port I/O.
+Stop on refusal, a hang, unexpected errors or a known resource conflict.
+
+2. After review, active timer check, once
+   FMTEST /FM > TIMER.TXT
+   TYPE TIMER.TXT
+VMDOS /FM is equivalent. Do not run both. The active test repeats
+the read sweep, writes 388h/389h only, changes Timer 1 and clears
+the timer flags before printing. It does not preserve prior timer
+state. No DMA, PIC, PIT, audio key-on or driver changes. The delay
+loop targets the 750 MHz DynaBook. VM scheduling affects elapsed time.
+Exit 0 = signature matched (or read-only success), 1 = refusal/usage,
+2 = completed with no standard signature. Exit 2 is useful evidence.
+Masked 00/C0 suggests OPL timer behavior. It does not prove synthesis.
+FF throughout, flat zero, stale or partial flags cannot identify an
+owner or prove ports free. Keep raw bytes. Stop on a hang or fault.
+
+3. Vanilla DOOM on this machine, alternate config only
+From C:\GAMES\DOOM, copy DEFAULT.CFG to C:\FMTEST\ADLIB.CFG once.
+Edit only snd_musicdevice from 8 to 2 in ADLIB.CFG. Verify with FC
+before launching. Keep snd_sfxdevice, port, IRQ, DMA and volume intact.
+   CD \GAMES\DOOM
+   COPY DEFAULT.CFG C:\FMTEST\ADLIB.CFG
+   EDIT C:\FMTEST\ADLIB.CFG
+   FC DEFAULT.CFG C:\FMTEST\ADLIB.CFG > C:\FMTEST\DIFF.TXT
+   TYPE C:\FMTEST\DIFF.TXT
+Stop unless exactly the intended setting differs. Confirm music volume
+is audible in the GM control. In a second Windows prompt, from C:\FMTEST:
+   VMWATCH > WATCH.TXT
+Then in the original prompt in C:\GAMES\DOOM:
+   DOOM -config C:\FMTEST\ADLIB.CFG
+Play E1M1. Listen separately for continuous music and gun/door effects.
+Note any DMX errors, FAM counter changes and timing. Quit normally
+before 60 seconds. Keep the original DEFAULT.CFG intact. For a GM
+control use a separate copy and a separate watch log if needed.
+Do not infer FM playback from channel 0 alone. SFX can use it too.
+Return BOX, READ, TIMER, DIFF, WATCH and the listening results.
+If music plays, evaluate it before adding any trap. If silent, check
+DMX initialization and device ownership before designing a bridge.
