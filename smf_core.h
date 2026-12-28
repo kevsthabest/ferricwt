@@ -23,6 +23,7 @@ typedef struct {
   u32 usPerQuarter;   /* current tempo, default 500000 (120 BPM) */
   u32 curTick;
   unsigned long long curTimeUs;
+  char title[96];
   SmfTrack tracks[SMF_MAX_TRACKS];
 } SmfPlayer;
 
@@ -66,7 +67,7 @@ static int smf_init(SmfPlayer *p, const u8 *buf, u32 len) {
   if (buf[0] != 'M' || buf[1] != 'T' || buf[2] != 'h' || buf[3] != 'd')
     return 0;
   u32 hdrLen = smf_be32(buf + 4);
-  if (hdrLen < 6 || 8u + hdrLen > len)
+  if (hdrLen < 6 || hdrLen > len - 8u)
     return 0;
 
   p->format = smf_be16(buf + 8);
@@ -154,6 +155,14 @@ static int smf_next_event(SmfPlayer *p, SmfEvent *ev) {
       if (!smf_read_vlq(t, &mlen) || mlen > t->len - t->pos) {
         t->ended = 1;
         continue;
+      }
+      if (mtype == 3 && !p->title[0]) {
+        u32 n = 0;
+        for (u32 i = 0; i < mlen && n < sizeof(p->title)-1; ++i) {
+          u8 c = t->data[t->pos+i];
+          if (c >= 32 && (n || c != ' ')) p->title[n++] = (char)c;
+        }
+        p->title[n] = 0;
       }
       if (mtype == 0x2Fu) {
         t->ended = 1;
