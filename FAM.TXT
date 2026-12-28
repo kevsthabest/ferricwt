@@ -1,0 +1,41 @@
+Ferric Audio Manager 0.1 / Windows 98 SE / DynaBook test build
+
+Verify FAM.SHA. Exit games, music applications, FMPU and FWHOST in that
+order. Keep the installed FERRICWT.VXD, FERRICWT.DRV and FERRIMPU.VXD.
+Copy FAM.EXE to C:\FWT. Run only FAM.EXE. No mapper or boot edits.
+Use a writable directory. The last successfully loaded SoundFont is
+saved in FAM.INI beside FAM.EXE. Banks come from C:\SF2.
+
+The manager replaces the two foreground programs. It hosts Windows
+MIDI directly and reads the existing DOS UART queue without opening
+the Windows MIDI device. One source at a time. Choose a bank before
+starting playback. Windows playback disarms DOS until the client closes.
+Close a DOS prompt to release the VM. Exiting a game to the same prompt
+can leave the VM connected. After the game exits use Reset MIDI to
+release it. Reset interrupts any current DOS music. In a Windows client
+close the MIDI output first. Exit FAM before using standalone FerricPlay.
+Wave shows ALi channel 0. Synth voices counts channels 16 through 31.
+Both are snapshots. Event counters are cumulative for this run.
+A missing FerricMPU driver leaves Windows playback available.
+
+Close or minimize hides to tray. Click the notes icon to restore.
+Right-click for Open or Exit. Exit stops playback and releases samples.
+Start with Windows is off by default. Checking it sets only this user's
+FerricAudioManager value under Software\Microsoft\Windows\CurrentVersion\Run
+to the quoted EXE path and /tray. Uncheck before moving or removing FAM.
+Do not leave older FMPU or FWHOST startup shortcuts active at the same time.
+
+Review and hardware checks
+1. Leave startup unchecked. Verify SC55 loads and both routes are ready.
+2. Run FWCHECK then play a MIDI in Media Player. Close playback and check
+   Windows event count, silence and automatic DOS re-arm.
+3. From a fresh windowed DOS prompt run the accepted VMDOS /MPU test.
+   Verify a single tone and two DOS events. Close the prompt. Check
+   VM exits, silence and return to ready. Repeat with DOOM, checking
+   General MIDI and stock SB effects together. Check for zero overflow.
+4. Return to Windows MIDI without restarting FAM. Test the reverse order.
+   Confirm bank controls lock during use. Test Reset MIDI at a DOS prompt.
+5. Select YAMAHA, verify playback, hide and restore, Exit and relaunch.
+   Check bank persistence. Only if authorized, test startup and disable it.
+6. If anything fails, record status and counters. Exit the manager and
+   resume the original FWHOST then FMPU sequence. No driver rollback needed.
