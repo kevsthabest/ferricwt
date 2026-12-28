@@ -22,7 +22,7 @@ static void release_device(void) {
   if (g_vxd == INVALID_HANDLE_VALUE) return;
   vxd_all_off();
   vxd_free_all();
-  CloseHandle(g_vxd);
+  vxd_close();
   g_vxd = INVALID_HANDLE_VALUE;
 }
 
@@ -309,7 +309,7 @@ void __stdcall start(void) {
   scan(0);
   scan(1);
   available=vxd_open();
-  if (available) { CloseHandle(g_vxd); g_vxd=INVALID_HANDLE_VALUE; }
+  if (available) { vxd_close(); g_vxd=INVALID_HANDLE_VALUE; }
   ready();
   buttons();
   ShowWindow(win,SW_SHOW);

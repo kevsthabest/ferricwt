@@ -19,8 +19,10 @@ typedef UINT  (WINAPI *PFN_timeBeginPeriod)(UINT);
 typedef UINT  (WINAPI *PFN_timeEndPeriod)(UINT);
 
 static PFN_timeGetTime g_timeGetTime;
+#ifndef FWT_HOST
 static PFN_timeBeginPeriod g_timeBeginPeriod;
 static PFN_timeEndPeriod g_timeEndPeriod;
+#endif
 
 static u32 now_ms(void) {
   return g_timeGetTime ? (u32)g_timeGetTime() : (u32)GetTickCount();
@@ -159,7 +161,7 @@ static BOOL WINAPI ctrl_handler(DWORD ctrlType) {
   return TRUE;
 }
 
-static int vxd_open(void) {
+static int probe_open(void) {
   g_vxd = CreateFileA("\\\\.\\FERRICWT", 0, 0, NULL, 0,
                       FILE_FLAG_DELETE_ON_CLOSE, NULL);
   if (g_vxd == INVALID_HANDLE_VALUE) {
@@ -203,6 +205,30 @@ static int vxd_open(void) {
   out_hex32(pr.regVolume);
   out_str("\r\n");
   return 1;
+}
+
+/* The VxD slab pool is global. Keep the named object alive for
+ * exactly one session, including probe, teardown and handle close. */
+static HANDLE synth_guard;
+static void vxd_close(void) {
+  if (g_vxd != INVALID_HANDLE_VALUE) CloseHandle(g_vxd);
+  g_vxd = INVALID_HANDLE_VALUE;
+  if (synth_guard) CloseHandle(synth_guard);
+  synth_guard = NULL;
+}
+static int vxd_open(void) {
+  SetLastError(0);
+  HANDLE h = CreateMutexA(NULL,FALSE,"FerricWT.SynthOwner");
+  DWORD err = GetLastError();
+  if (!h || err == ERROR_ALREADY_EXISTS) {
+    if (h) CloseHandle(h);
+    out_str("Synth is busy or unavailable.\r\n");
+    return 0;
+  }
+  synth_guard = h;
+  if (probe_open()) return 1;
+  vxd_close();
+  return 0;
 }
 
 static void vxd_all_off(void) {
@@ -574,4 +600,3 @@ static void sleep_until(u32 startMs, u32 targetRelMs) {
     Sleep(rem > 10u ? 8u : 1u);
   }
 }
-

@@ -23,10 +23,14 @@ i686-w64-mingw32-gcc $CFLAGS -Wl,--entry,_start@0 -Wl,--subsystem,console \
 i686-w64-mingw32-gcc $CFLAGS -Wl,--entry,_start@0 -Wl,--subsystem,windows \
   -s ferricplay.c -lcomctl32 -lshell32 -lgdi32 -luser32 -lkernel32 -lgcc -o FERRICPLAY.EXE
 
+python3 mkdrv.py
+i686-w64-mingw32-gcc $CFLAGS -Wl,--entry,_start@0 -Wl,--subsystem,windows -s fwhost.c -luser32 -lkernel32 -lgcc -o FWHOST.EXE
+i686-w64-mingw32-gcc $CFLAGS -Wl,--entry,_start@0 -Wl,--subsystem,console -s fwcheck.c -lwinmm -luser32 -lkernel32 -o FWCHECK.EXE
+
 # 4. Normalize PE headers of Win32 tools to Win98 OS/Subsys 4.0
 python3 - <<'PY'
 import struct
-for name in ('ALIPROBE.EXE', 'ALISF2.EXE', 'FERRICPLAY.EXE'):
+for name in ('ALIPROBE.EXE', 'ALISF2.EXE', 'FERRICPLAY.EXE','FWHOST.EXE','FWCHECK.EXE'):
     b = bytearray(open(name, 'rb').read())
     pe = struct.unpack_from('<I', b, 60)[0]
     opt = pe + 24

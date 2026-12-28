@@ -90,7 +90,7 @@ static int cmd_test(const char *sf2Path, u8 prog) {
 
   if (!upload_sf2_samples(buf, bank, 1)) {
     vxd_free_all();
-    CloseHandle(g_vxd);
+    vxd_close();
     VirtualFree(bank, 0, MEM_RELEASE);
     VirtualFree(buf, 0, MEM_RELEASE);
     return 1;
@@ -120,7 +120,7 @@ static int cmd_test(const char *sf2Path, u8 prog) {
 
   vxd_all_off();
   vxd_free_all();
-  CloseHandle(g_vxd);
+  vxd_close();
   VirtualFree(bank, 0, MEM_RELEASE);
   VirtualFree(buf, 0, MEM_RELEASE);
   out_str("Hardware synth test complete (");
@@ -172,7 +172,7 @@ static int cmd_play(const char *sf2Path, const char *midPath) {
   out_str("Loading SF2 bank into M5451 DMA RAM...\r\n");
   if (!upload_sf2_samples(sf2Buf, bank, 0)) {
     vxd_free_all();
-    CloseHandle(g_vxd);
+    vxd_close();
     VirtualFree(smf, 0, MEM_RELEASE);
     VirtualFree(bank, 0, MEM_RELEASE);
     VirtualFree(midBuf, 0, MEM_RELEASE);
@@ -221,7 +221,7 @@ static int cmd_play(const char *sf2Path, const char *midPath) {
   vxd_free_all();
   if (g_timeEndPeriod)
     g_timeEndPeriod(1);
-  CloseHandle(g_vxd);
+  vxd_close();
   VirtualFree(smf, 0, MEM_RELEASE);
   VirtualFree(bank, 0, MEM_RELEASE);
   VirtualFree(midBuf, 0, MEM_RELEASE);

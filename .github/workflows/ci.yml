@@ -36,6 +36,8 @@ jobs:
           import struct, subprocess, re
 
           expected_dlls = {
+              'FWHOST.EXE': {'kernel32.dll','user32.dll'},
+              'FWCHECK.EXE': {'kernel32.dll','user32.dll','winmm.dll'},
               'FERRICPLAY.EXE': {'kernel32.dll','user32.dll','gdi32.dll','comctl32.dll','shell32.dll'},
               'ALIPROBE.EXE': {'kernel32.dll', 'user32.dll'},
               'ALISF2.EXE':   {'kernel32.dll'},
@@ -46,7 +48,7 @@ jobs:
               opt = pe + 24
               assert struct.unpack_from('<HH', b, opt + 40) == (4, 0), exe
               assert struct.unpack_from('<HH', b, opt + 48) == (4, 0), exe
-              assert struct.unpack_from('<H', b, opt + 68)[0] == (2 if exe == 'FERRICPLAY.EXE' else 3), exe
+              assert struct.unpack_from('<H', b, opt + 68)[0] == (2 if exe in ('FERRICPLAY.EXE','FWHOST.EXE') else 3), exe
               assert struct.unpack_from('<H', b, opt + 70)[0] == 0, exe
               imp = subprocess.check_output(['i686-w64-mingw32-objdump', '-p', exe], text=True)
               dlls = re.findall(r'DLL Name:\s*(\S+)', imp)
@@ -90,3 +92,15 @@ jobs:
         with:
           name: FerricPlay-win98
           path: FerricPlay-0.1.zip
+
+      - name: Test Win16 adapter and package M2
+        run: |
+          python3 -m venv /tmp/fwt-test
+          /tmp/fwt-test/bin/pip install unicorn==2.1.4
+          /tmp/fwt-test/bin/python test_drv.py
+          sha256sum FERRICWT.DRV FWHOST.EXE FWCHECK.EXE | tee SHA256SUMS
+          zip -j M2.zip FERRICWT.DRV FWHOST.EXE FWCHECK.EXE SHA256SUMS M2.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FerricWT-M2
+          path: M2.zip
