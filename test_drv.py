@@ -82,10 +82,12 @@ assert call(7,123)==1
 stub(110,1,10)
 assert call(7,0x503c90)==0
 assert call(8,0x50000200)==64
+u.mem_write(0x50200,struct.pack('<II',0x50000300,6))
+u.mem_write(0x50300,bytes.fromhex('f0 7e 7f 09 01 f7'))
 u.mem_write(0x50210,b'\x06')
 assert call(8,0x50000200)==0
 assert u.mem_read(0x50210,1)==b'\x03'
 assert call(9)==0 and call(4)==0 and call(7)==5
-assert packets==[(0,3,0x470,73),(0,3,0x470,73),(123,1,0x477,73),(0x503c90,1,0x477,73),(0,1,0x479,73),(1,4,0x470,73)],packets
+assert packets==[(0,3,0x470,73),(0,3,0x470,73),(123,1,0x477,73),(0x503c90,1,0x477,73),(0,1,0x479,73),(0,1,0x479,73),(1,4,0x470,73)],packets
 assert callbacks==[(0,p,567,m,12,3,1234) for p,m in [(0,0x3c7),(0x50000200,0x3c9),(0,0x3c8)]],callbacks
 print('NE adapter smoke passed')

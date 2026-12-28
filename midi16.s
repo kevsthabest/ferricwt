@@ -166,7 +166,8 @@ close:
  push 4
  push 0
  push word ptr [session]
- call sync
+ .byte 0x9a
+sendfix: .word 0xffff,0
  mov word ptr [host],0
  mov bx,0x3c8
  jmp notify
