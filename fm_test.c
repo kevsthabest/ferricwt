@@ -1,7 +1,7 @@
 #include <assert.h>
 #include "fm_core.h"
 static Bridge b;
-static FmBatch r;
+static OplBatch r;
 static void reg(unsigned index,unsigned v,u32 now) {
   port_io(&b,2,0x388,4,index,now);
   port_io(&b,2,0x389,4,v,now);
@@ -18,7 +18,7 @@ int main(void) {
   assert(!port_io(&b,2,0x388,0,0,431));
   assert(port_io(&b,2,0x388,0,0,432)==160);
   assert(!b.used);
-  for (unsigned i=0;i<FM_RING;i++) reg(32,i,i);
+  for (unsigned i=0;i<OPLIO_RING;i++) reg(32,i,i);
   snapshot(&b,&r,1,1);
   assert(r.count==32 && r.data[31].value==0x201f);
   for (int i=0;i<33;i++) reg(33,i,42);

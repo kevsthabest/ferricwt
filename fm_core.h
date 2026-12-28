@@ -1,11 +1,11 @@
 #include "fm_api.h"
-#define FM_RING 2048
+#define OPLIO_RING 2048
 typedef struct {
   u32 client, writes, denied, lost, exits;
   /* Clear only session state on VM exit. */
   u32 owner, head, used, start[2], period[2];
   u8 index[2], reload[2], control, flags;
-  FmWrite queue[FM_RING];
+  OplWrite queue[OPLIO_RING];
 } Bridge;
 
 static void end_vm(Bridge *b,u32 vm) {
@@ -55,19 +55,19 @@ static u8 port_io(Bridge *b,u32 vm,u32 port,u32 out,u8 v,u32 now) {
   u32 reg=(high<<8)|b->index[high];
   if (reg==2 || reg==3) b->reload[reg-2]=v;
   else if (reg==4) timer(b,v,now);
-  else if (b->used==FM_RING) {
+  else if (b->used==OPLIO_RING) {
     ++b->lost;
     b->used=0;
   } else {
-    FmWrite *p=&b->queue[(b->head+b->used++)&(FM_RING-1)];
+    OplWrite *p=&b->queue[(b->head+b->used++)&(OPLIO_RING-1)];
     p->tick=now;
     p->value=(reg<<8)|v;
     ++b->writes;
   }
   return v;
 }
-static void snapshot(Bridge *b,FmBatch *r,u32 installed,int drain) {
-  r->magic=FM_MAGIC;
+static void snapshot(Bridge *b,OplBatch *r,u32 installed,int drain) {
+  r->magic=OPLIO_MAGIC;
   r->installed=installed;
   r->armed=b->client!=0;
   r->active=b->owner!=0;
@@ -76,9 +76,9 @@ static void snapshot(Bridge *b,FmBatch *r,u32 installed,int drain) {
   r->lost=b->lost;
   r->exits=b->exits;
   r->count=0;
-  while (drain && b->used && r->count<FM_MAX) {
+  while (drain && b->used && r->count<OPLIO_MAX) {
     r->data[r->count++]=b->queue[b->head];
-    b->head=(b->head+1)&(FM_RING-1);
+    b->head=(b->head+1)&(OPLIO_RING-1);
     --b->used;
   }
 }

@@ -31,5 +31,7 @@ i686-w64-mingw32-ld -T ferricwt.ld --image-base 0x10000 --dynamicbase --nxcompat
 python3 pe2vxd.py --static ferricfm.pe FERRICFM.VXD FERRICFM
 gcc -O2 -Ifmdep fmbench.c fmdep/opl3.c -o fmbench
 ./fmbench
+gcc -O2 -Ifmdep -fsanitize=address fm_integration.c fmdep/opl3.c -o fm_integration
+./fm_integration
 gcc -O2 -fsanitize=address,undefined fm_test.c -o fm_test
 ./fm_test

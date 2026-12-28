@@ -14,7 +14,7 @@ static HWAVEOUT wave;
 static WAVEHDR hdr[SLOTS];
 static int16_t audio[SLOTS][2*FRAMES];
 static opl3_chip chip;
-static FmWrite pending[CAPACITY];
+static OplWrite pending[CAPACITY];
 static unsigned first,queued,slot,prepared,inflight,testing,cursor;
 static void fmStopWave(void) {
   if (wave) {
@@ -46,7 +46,7 @@ static int fmStartWave(unsigned now) {
 static void fmBlock(int16_t *dest) {
   unsigned pos=0;
   while (queued) {
-    FmWrite *w=pending+first;
+    OplWrite *w=pending+first;
     int dt=(int)(w->tick-cursor);
     if (dt>=(int)BLOCK_TICKS) break;
     unsigned offset=dt>0?(unsigned)dt*FRAMES/BLOCK_TICKS:0;
@@ -78,13 +78,13 @@ static void fmPump(unsigned now) {
     if (testing) --testing;
   }
 }
-static int fmRequest(DWORD code,FmBatch *r) {
+static int fmRequest(DWORD code,OplBatch *r) {
   DWORD n=0;
   if (!DeviceIoControl(fmDevice,code,NULL,0,r,sizeof *r,&n,NULL)) {
     fmError=GetLastError();
     return 0;
   }
-  if (n!=sizeof *r || r->magic!=FM_MAGIC || r->count>FM_MAX) {
+  if (n!=sizeof *r || r->magic!=OPLIO_MAGIC || r->count>OPLIO_MAX) {
     fmError=13;
     return 0;
   }
@@ -97,13 +97,13 @@ static void fmDisconnect(void) {
   fmStopWave();
 }
 static void fmConnect(void) {
-  FmBatch r;
+  OplBatch r;
   fmWrites=fmExits=fmDenied=fmConflict=fmError=fmOpenError=fmDry=0;
   fmDevice=CreateFileA("\\\\.\\FERRICFM",0,0,NULL,0,0,NULL);
   if (fmDevice==INVALID_HANDLE_VALUE) { fmOpenError=GetLastError(); return; }
-  if (!fmRequest(FM_INFO,&r)) return;
+  if (!fmRequest(OPLIO_INFO,&r)) return;
   if (r.installed!=1) { fmConflict=r.installed; fmError=21; return; }
-  if (fmRequest(FM_ARM,&r)) fmReady=1;
+  if (fmRequest(OPLIO_ARM,&r)) fmReady=1;
 }
 static DWORD WINAPI fmRun(void *arg) {
   (void)arg;
@@ -115,18 +115,18 @@ static DWORD WINAPI fmRun(void *arg) {
       testing=81;
       tone(&chip,0);
     }
-    FmBatch r;
+    OplBatch r;
     r.now=0;
     if (fmReady && !fmError) {
       for (int i=0;i<16;i++) {
-        if (!fmRequest(FM_PULL,&r)) break;
+        if (!fmRequest(OPLIO_PULL,&r)) break;
         if (r.exits!=fmExits || (testing && r.count)) fmStopWave();
         fmExits=r.exits;
         fmWrites=r.writes;
         fmDenied=r.denied;
         if (r.lost || queued+r.count>CAPACITY) { fmError=111; break; }
         for (unsigned j=0;j<r.count;j++) pending[(first+queued++)%CAPACITY]=r.data[j];
-        if (r.count<FM_MAX) break;
+        if (r.count<OPLIO_MAX) break;
       }
       if (!wave && queued && !fmError) fmStartWave(r.now);
     }

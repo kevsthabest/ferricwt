@@ -21,25 +21,25 @@ u32 fm_ioctl(Dioc *p) {
   if (!p) return 87;
   u32 op=p->code, key=p->device;
   if (!op) return 0;
-  if (op==0xffffffffu || op==FM_STOP) {
+  if (op==0xffffffffu || op==OPLIO_STOP) {
     u32 flags=lock_irq();
     if (key && bridge.client==key) fwt_zero(&bridge,sizeof bridge-sizeof bridge.queue);
     unlock_irq(flags);
     return 0;
   }
-  if (op!=FM_INFO && op!=FM_ARM && op!=FM_PULL) return 50;
-  if (!p->output || p->out_len<sizeof(FmBatch) || !p->returned) return 122;
-  FmBatch r;
+  if (op!=OPLIO_INFO && op!=OPLIO_ARM && op!=OPLIO_PULL) return 50;
+  if (!p->output || p->out_len<sizeof(OplBatch) || !p->returned) return 122;
+  OplBatch r;
   fwt_zero(&r,sizeof r);
   r.now=fm_time();
   u32 error=0, flags=lock_irq();
-  if (op==FM_ARM) {
+  if (op==OPLIO_ARM) {
     if (!key || installed!=1) error=21;
     else if (bridge.client) error=170;
     else bridge.client=key;
   }
-  if (op==FM_PULL && (!key || bridge.client!=key)) error=6;
-  if (!error) snapshot(&bridge,&r,installed,op==FM_PULL);
+  if (op==OPLIO_PULL && (!key || bridge.client!=key)) error=6;
+  if (!error) snapshot(&bridge,&r,installed,op==OPLIO_PULL);
   unlock_irq(flags);
   if (error) return error;
   fwt_copy((void *)p->output,&r,sizeof r);
