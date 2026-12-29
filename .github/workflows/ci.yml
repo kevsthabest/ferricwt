@@ -44,6 +44,7 @@ jobs:
               'FAM.EXE': {'kernel32.dll','user32.dll','advapi32.dll','shell32.dll','winmm.dll','gdi32.dll','comctl32.dll'},
               'FMPU.EXE': {'kernel32.dll','user32.dll','winmm.dll'},
               'VMWATCH.EXE': {'kernel32.dll','user32.dll','winmm.dll'},
+              'CENSUS.EXE': {'kernel32.dll','user32.dll','winmm.dll'},
               'FWHOST.EXE': {'kernel32.dll','user32.dll'},
               'FWCHECK.EXE': {'kernel32.dll','user32.dll','winmm.dll'},
               'FERRICPLAY.EXE': {'kernel32.dll','user32.dll','gdi32.dll','comctl32.dll','shell32.dll'},
@@ -178,4 +179,20 @@ jobs:
           path: |
             FMDRV.zip
             FMDRV.zip.sha256
+          if-no-files-found: error
+
+      - name: Test and package ALi M5451 channel census (Stage 1.2 prerequisite)
+        run: |
+          gcc -O2 -Wall -Wextra -Wno-unused-function -fsanitize=address,undefined census_test.c -o census_test
+          ./census_test
+          sha256sum CENSUS.EXE CENSUS.TXT | tee CENSUS.SHA
+          zip -j CENSUS.zip CENSUS.EXE CENSUS.TXT CENSUS.SHA
+          unzip -t CENSUS.zip
+          sha256sum CENSUS.zip | tee CENSUS.zip.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Channel-Census
+          path: |
+            CENSUS.zip
+            CENSUS.zip.sha256
           if-no-files-found: error

@@ -1,0 +1,42 @@
+ALi M5451 32-Channel Census (Stage 1.2 Prerequisite) / Windows 98 SE
+
+Purpose
+  Measure which hardware channels (0..31) the stock Windows 98 WDM audio
+  stack actually touches before changing any ring-0 voice mask in
+  FERRICWT.VXD. CENSUS.EXE is strictly read-only on FERRICWT.VXD (calls
+  only IOCTL_FERRICWT_PROBE; zero hardware writes, no driver changes, no
+  reboot required).
+
+Staging
+  Verify CENSUS.zip against CENSUS.zip.sha256 and CENSUS.EXE / CENSUS.TXT
+  against CENSUS.SHA. Copy to C:\CENSUS (isolated directory). Keep the
+  existing installed FERRICWT.VXD, FERRICWT.DRV, FERRIMPU.VXD, and
+  FERRICFM.VXD untouched.
+
+Procedure
+1. Automated Win98 workload census (exit FAM first so channels 16..31 are
+   idle and any stock WDM use of 0..31 is unambiguous):
+     C:\CENSUS\CENSUS > C:\CENSUS\AUTO.TXT
+   Runs 5 legs (~14 seconds total):
+   - Idle baseline (2 s)
+   - Multi-stream WinMM waveOut (4 simultaneous mixed-rate streams, 3 s)
+   - WinMM waveIn capture (44.1 kHz mono, 3 s — checks channel 31 / ADC)
+   - DirectSound default x4 (3 s)
+   - DirectSound DSBCAPS_LOCHARDWARE x4 (3 s — checks HW DS2D channels)
+
+2. DOS-box Sound Blaster load (passive watch, FAM still closed):
+     C:\CENSUS\CENSUS /W 45 > C:\CENSUS\DOSSB.TXT
+   While watching, launch DOOM in a windowed DOS prompt with SB digital
+   effects active (fire weapons / doors / enemies) and exit cleanly.
+
+3. Optional combined load (FAM running, DOOM GM + SB effects):
+     C:\CENSUS\CENSUS /W 45 > C:\CENSUS\COMBO.TXT
+   Confirm low-channel (0..15) stock WDM activity vs upper (16..31)
+   FerricWT activity.
+
+Decision gate for 1.2 voice-mask expansion
+  Review AUTO.TXT and DOSSB.TXT. Any channel touched in START, AINTEN,
+  or AINT across ANY leg (especially channel 31 during capture or
+  channels 1..15 during DirectSound LOCHARDWARE) must remain excluded
+  from FerricWT's ring-0 voice range. Only contiguous untouched channels
+  are candidates for 1.2 polyphony expansion.
