@@ -21,10 +21,23 @@ fi
 $cc $flags -shared -Wl,--entry,_DllMain@12,--out-implib,libopl.a,--subsystem,windows \
    fmdep/opl3.c fmshim.c fm.def -lgcc -o OPLFAST.DLL
 if [[ $@ == dll ]]; then exit 0; fi
-$cc $flags -DFERRIC_FM -Wl,--entry,_start@0,--subsystem,windows fam.c fam_res.o libopl.a \
-  -lshell32 -ladvapi32 -lwinmm -lgdi32 -luser32 -lkernel32 -lgcc -o FAMFM.EXE
+$cc $flags -Wl,--entry,_start@0,--subsystem,windows fam.c fam_res.o \
+  -lcomctl32 -lshell32 -ladvapi32 -lwinmm -lgdi32 -luser32 -lkernel32 -lgcc -o FAM.EXE
 $cc $flags -Wl,--entry,_start@0,--subsystem,console fmbench.c libopl.a -luser32 -lkernel32 -lgcc -o FMBENCH.EXE
 nasm -f bin fmnote.asm -o FMNOTE.COM
+python3 - <<'PY'
+import struct
+for name in ('FAM.EXE','FMBENCH.EXE'):
+    b = bytearray(open(name, 'rb').read())
+    pe = struct.unpack_from('<I', b, 60)[0]
+    opt = pe + 24
+    assert b[opt:opt+2] == b'\x0b\x01', name
+    struct.pack_into('<HH', b, opt + 40, 4, 0)
+    struct.pack_into('<HH', b, opt + 48, 4, 0)
+    struct.pack_into('<H', b, opt + 70, 0)
+    struct.pack_into('<II', b, opt + 72, 262144, 4096)
+    open(name, 'wb').write(b)
+PY
 $cc $flags -c fm_entry.S -o fm_entry.o
 $cc $flags -c fmvxd.c -o fmvxd.o
 i686-w64-mingw32-ld -T ferricwt.ld --image-base 0x10000 --dynamicbase --nxcompat \

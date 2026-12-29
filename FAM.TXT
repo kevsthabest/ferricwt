@@ -1,54 +1,61 @@
-Ferric Audio Manager 0.2 / Windows 98 SE / DynaBook test build
+Ferric Audio Manager 1.0 (unified) / Windows 98 SE / DynaBook test build
 
-Verify FAM.SHA. Exit games, music applications, FMPU and FWHOST in that
-order. Keep the installed FERRICWT.VXD and FERRIMPU.VXD. Copy FAM.EXE to
-C:\FWT. To also wire up Windows player MIDI volume sliders (MODM_GETVOLUME
-and MODM_SETVOLUME), replace C:\WINDOWS\SYSTEM\FERRICWT.DRV from M2.zip
-and reboot; FAM.EXE's own Volume slider works with or without the driver
-update. No mapper or boot edits. Use a writable directory. The last
-successfully loaded SoundFont and Volume (0..100) are saved in FAM.INI
-beside FAM.EXE. Banks come from C:\SF2.
+Verify FAM.zip against FAM.zip.sha256 and every file against FAM.SHA.
+Exit games, music applications, FAMFM, FMPU and FWHOST in that order.
+Keep the installed FERRICWT.VXD, FERRIMPU.VXD and FERRICFM.VXD (if
+installed). Copy FAM.EXE, OPLFAST.DLL, FMBENCH.EXE and FMNOTE.COM to
+C:\FWT. To also wire up Windows player MIDI volume sliders
+(MODM_GETVOLUME / MODM_SETVOLUME), replace C:\WINDOWS\SYSTEM\FERRICWT.DRV
+from M2.zip via Restart in MS-DOS mode; FAM.EXE's own MIDI vol slider
+works with or without the driver swap. No mapper or boot edits. Use a
+writable directory. Bank, Volume (0..100) and FMVolume (0..100) are saved
+in FAM.INI beside FAM.EXE. Banks come from C:\SF2.
 
-The manager replaces the two foreground programs. It hosts Windows
-MIDI directly and reads the existing DOS UART queue without opening
-the Windows MIDI device. One source at a time. Choose a bank before
-starting playback. Windows playback disarms DOS until the client closes.
-Close a DOS prompt to release the VM. Exiting a game to the same prompt
-can leave the VM connected. After the game exits use Reset MIDI to
-release it. Reset interrupts any current DOS music. In a Windows client
-close the MIDI output first. Exit FAM before using standalone FerricPlay.
-Wave shows ALi channel 0. Synth voices counts channels 16 through 31.
-Both are snapshots. Event counters are cumulative for this run.
-A missing FerricMPU driver leaves Windows playback available.
-The Volume slider adjusts ALi hardware voice attenuation live for both
-Windows and DOS MIDI (0% mutes). When paired with the updated
-FERRICWT.DRV, Windows players calling midiOutGetVolume/midiOutSetVolume
-stay in sync with the slider.
+The unified manager replaces FWHOST, FMPU and FAMFM. It hosts Windows
+MIDI directly, reads the DOS MPU-401 queue without opening the Windows
+MIDI device, and renders DOS AdLib/OPL3 writes through the replaceable
+OPLFAST.DLL (Nuked OPL3-fast) to waveOut. If OPLFAST.DLL is absent, FM
+controls disable cleanly and all MIDI routes continue unaffected. If
+FERRICFM.VXD is not installed, FM stays in host-only mode (Test FM still
+works) while MIDI operates normally.
 
-Close or minimize hides to tray. Click the notes icon to restore.
-Right-click for Open or Exit. Exit stops playback and releases samples.
-Start with Windows is off by default. Checking it sets only this user's
-FerricAudioManager value under Software\Microsoft\Windows\CurrentVersion\Run
-to the quoted EXE path and /tray. Uncheck before moving or removing FAM.
-Do not leave older FMPU or FWHOST startup shortcuts active at the same time.
+One MIDI source at a time. Windows MIDI disarms DOS MIDI until the client
+closes. Close a DOS prompt to release a VM; if a game exits back to the
+same prompt, use Reset MIDI / Reset FM (from the window or tray menu).
+Exit FAM before using standalone FerricPlay. Wave shows ALi channel 0;
+Synth voices counts channels 16 through 31. Close or minimize hides to
+tray. Right-click the tray icon for Open, Reset MIDI, Reset FM, or Exit.
+Start with Windows writes only HKCU\Software\Microsoft\Windows\
+CurrentVersion\Run\FerricAudioManager = "<exe>" /tray and refuses to
+overwrite an unrecognized value.
 
-Review and hardware checks
-1. Leave startup unchecked. Verify SC55 loads and both routes are ready.
-2. Run FWCHECK then play a MIDI in Media Player. Move the FAM Volume
-   slider (including Mute) and, if updated FERRICWT.DRV is installed,
-   adjust the player volume control and verify the FAM slider follows.
-   Close playback and check Windows event count, silence and automatic
-   DOS re-arm.
-3. From a fresh windowed DOS prompt run the accepted VMDOS /MPU test.
-   Verify a single tone and two DOS events. Close the prompt. Check
-   VM exits, silence and return to ready. Repeat with DOOM, checking
-   General MIDI, live FAM Volume slider changes, and stock SB effects
-   together. Check for zero overflow.
-4. Return to Windows MIDI without restarting FAM. Test the reverse order.
-   Confirm bank controls lock during use. Test Reset MIDI at a DOS prompt.
-5. Select YAMAHA, set a non-100 Volume, verify playback, hide and restore,
-   Exit and relaunch. Check Bank and Volume persistence in FAM.INI. Only
-   if authorized, test startup and disable it.
-6. If anything fails, record status and counters. Exit the manager and
-   resume the original FWHOST then FMPU sequence (and restore the prior
-   FERRICWT.DRV if updated).
+Unified hardware acceptance checklist (FAM + FMHOST + PR #6 DRV)
+1. Swap C:\WINDOWS\SYSTEM\FERRICWT.DRV from M2.zip (keep backup) and
+   reboot when authorized. Verify FAM.EXE starts cleanly in C:\FWT with
+   SC55/last bank loaded, "Windows and DOS ready", and "FM ready" (or
+   "FM host only" if FERRICFM.VXD is not installed).
+2. MIDI + Volume: Run FWCHECK (expect Open/tone/reset/close 0,
+   MOM_OPEN/DONE/CLOSE = 1). Play a MIDI in Media Player; move FAM's
+   MIDI vol slider (including Mute) and adjust the player's own volume
+   slider to confirm bidirectional sync with FAM. Close playback and
+   verify silence and automatic DOS MIDI re-arm.
+3. DOS MIDI: Run VMDOS /MPU (single tone, 2 DOS events), close prompt
+   (Exits increments), then run DOOM with GM (snd_musicdevice 8) + SB
+   effects (snd_sfxdevice 3). Test reverse order (DOS then Windows) and
+   Reset MIDI from both the window and tray menu.
+4. FM Synth: Click Test FM (+ / - volume, 0% silent, alongside MIDI),
+   Reset FM mid-tone, and if FERRICFM.VXD is active run FMNOTE.COM
+   (clean tone, Writes 12, Peak > 0, Gaps 0) followed by DOOM with AdLib
+   (snd_musicdevice 2) + SB effects (expect rising Writes, Denied 0,
+   Gaps 0, Peak > 0). Test Reset FM from the tray menu.
+5. Persistence & tray: Switch bank (e.g. YAMAHA), set non-default MIDI
+   Volume and FMVolume, hide/restore tray, Exit and relaunch. Confirm
+   Bank, Volume and FMVolume persisted in FAM.INI. Only if authorized,
+   test Start with Windows and disable it.
+6. Rollback: Exit FAM and restore prior FAM.EXE / FERRICWT.DRV backups.
+
+OPLFAST.DLL contains Nuked OPL3 (copyright 2013-2020 Nuke.YKT, fast
+changes copyright 2026 Tony Gies, LGPL 2.1 or later; see LGPL.TXT and
+OPLSRC.zip, from sdz-mods/VOPL3 9518b9b4be2399d0573fe787c25f65f35ff16d13).
+Rebuild with `bash build-fm.sh dll` using i686 MinGW-w64 and replace
+OPLFAST.DLL while FAM.EXE is closed.

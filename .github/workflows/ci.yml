@@ -40,7 +40,6 @@ jobs:
 
           expected_dlls = {
               'OPLFAST.DLL': set(),
-              'FAMFM.EXE': {'kernel32.dll','user32.dll','shell32.dll','winmm.dll','gdi32.dll','oplfast.dll','comctl32.dll'},
               'FMBENCH.EXE': {'kernel32.dll','user32.dll','oplfast.dll'},
               'FAM.EXE': {'kernel32.dll','user32.dll','advapi32.dll','shell32.dll','winmm.dll','gdi32.dll','comctl32.dll'},
               'FMPU.EXE': {'kernel32.dll','user32.dll','winmm.dll'},
@@ -57,7 +56,7 @@ jobs:
               opt = pe + 24
               assert struct.unpack_from('<HH', b, opt + 40) == (4, 0), exe
               assert struct.unpack_from('<HH', b, opt + 48) == (4, 0), exe
-              assert struct.unpack_from('<H', b, opt + 68)[0] == (2 if exe in ('FERRICPLAY.EXE','FWHOST.EXE','FAM.EXE','FAMFM.EXE','OPLFAST.DLL') else 3), exe
+              assert struct.unpack_from('<H', b, opt + 68)[0] == (2 if exe in ('FERRICPLAY.EXE','FWHOST.EXE','FAM.EXE','OPLFAST.DLL') else 3), exe
               assert struct.unpack_from('<H', b, opt + 70)[0] == 0, exe
               imp = subprocess.check_output(['i686-w64-mingw32-objdump', '-p', exe], text=True)
               dlls = re.findall(r'DLL Name:\s*(\S+)', imp)
@@ -150,41 +149,28 @@ jobs:
           if-no-files-found: error
 
 
-      - name: Verify Ferric Audio Manager and package standalone GUI
+      - name: Verify Ferric Audio Manager, exercise linked FM driver, and seal kits
         run: |
           gcc -O2 -Wall -Wextra -Wno-unused-function -fsanitize=address,undefined manager_test.c -o manager_test
           ./manager_test
-          sha256sum FAM.EXE FAM.TXT | tee FAM.SHA
-          zip -j FAM.zip FAM.EXE FAM.TXT FAM.SHA
-          sha256sum FAM.zip | tee FAM.zip.sha256
+          /tmp/fwt-test/bin/python test_fm_vxd.py
+          zip OPLSRC.zip fmdep/{opl3.c,opl3.h,wf_rom.h,LICENSE} fmshim.c fm.def build-fm.sh
+          cp fmdep/LICENSE LGPL.TXT
+          fam="FAM.EXE OPLFAST.DLL FMBENCH.EXE FMNOTE.COM OPLSRC.zip LGPL.TXT FAM.TXT"
+          sha256sum $fam | tee FAM.SHA
+          zip FAM.zip $fam FAM.SHA
+          sha256sum FERRICFM.VXD FMDRV.TXT | tee FMDRV.SHA
+          zip FMDRV.zip FERRICFM.VXD FMDRV.TXT FMDRV.SHA
+          for kit in FAM.zip FMDRV.zip; do
+            unzip -t "$kit"
+            sha256sum "$kit" | tee "$kit.sha256"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: Ferric-Audio-Manager
           path: |
             FAM.zip
             FAM.zip.sha256
-          if-no-files-found: error
-
-      - name: Exercise linked FM driver and seal independent kits
-        run: |
-          /tmp/fwt-test/bin/python test_fm_vxd.py
-          zip OPLSRC.zip fmdep/{opl3.c,opl3.h,wf_rom.h,LICENSE} fmshim.c fm.def build-fm.sh
-          cp fmdep/LICENSE LGPL.TXT
-          host="FAMFM.EXE FMBENCH.EXE FMNOTE.COM OPLFAST.DLL OPLSRC.zip LGPL.TXT FMHOST.TXT"
-          sha256sum $host | tee FMHOST.SHA
-          zip FMHOST.zip $host FMHOST.SHA
-          sha256sum FERRICFM.VXD FMDRV.TXT | tee FMDRV.SHA
-          zip FMDRV.zip FERRICFM.VXD FMDRV.TXT FMDRV.SHA
-          for kit in FMHOST.zip FMDRV.zip; do
-            unzip -t "$kit"
-            sha256sum "$kit" | tee "$kit.sha256"
-          done
-      - uses: actions/upload-artifact@v4
-        with:
-          name: FerricFM-B
-          path: |
-            FMHOST.zip
-            FMHOST.zip.sha256
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:

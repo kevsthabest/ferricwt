@@ -1,5 +1,15 @@
-/* Pilot only. One worker owns the VxD handle, chip, wave device and buffers. */
+/* One worker owns the VxD handle, chip, wave device and buffers. */
 #include "fm_api.h"
+#ifdef FM_DYNAMIC
+#include "opl3.h"
+static HMODULE fmDll;
+static void (*pOPL3_Reset)(opl3_chip *,uint32_t);
+static void (*pOPL3_WriteRegBuffered)(opl3_chip *,uint16_t,uint8_t);
+static void (*pOPL3_GenerateStream)(opl3_chip *,int16_t *,uint32_t);
+#define OPL3_Reset pOPL3_Reset
+#define OPL3_WriteRegBuffered pOPL3_WriteRegBuffered
+#define OPL3_GenerateStream pOPL3_GenerateStream
+#endif
 #include "fm_render.h"
 #define SLOTS 8
 #define CAPACITY 4096
@@ -9,6 +19,7 @@ static HANDLE fmWorker;
 static volatile LONG fmQuit,fmCommand,fmLevel=50;
 static volatile DWORD fmWrites,fmExits,fmDry,fmDenied,fmError,fmConflict,fmOpenError,fmPeak;
 static volatile LONG fmReady,fmPlaying;
+static int fmDllReady;
 static HANDLE fmDevice=INVALID_HANDLE_VALUE;
 static HWAVEOUT wave;
 static WAVEHDR hdr[SLOTS];
@@ -16,6 +27,28 @@ static int16_t audio[SLOTS][2*FRAMES];
 static opl3_chip chip;
 static OplWrite pending[CAPACITY];
 static unsigned first,queued,slot,prepared,inflight,testing,cursor;
+#ifdef FM_DYNAMIC
+static int fmLoadDll(const char *dirPrefix) {
+  char dllPath[MAX_PATH+16];
+  if (dirPrefix && dirPrefix[0]) {
+    lstrcpyA(dllPath,dirPrefix);
+    lstrcatA(dllPath,"OPLFAST.DLL");
+    fmDll=LoadLibraryA(dllPath);
+  }
+  if (!fmDll) fmDll=LoadLibraryA("OPLFAST.DLL");
+  if (!fmDll) return 0;
+  pOPL3_Reset=(void(*)(opl3_chip*,uint32_t))(void*)GetProcAddress(fmDll,"OPL3_Reset");
+  pOPL3_WriteRegBuffered=(void(*)(opl3_chip*,uint16_t,uint8_t))(void*)GetProcAddress(fmDll,"OPL3_WriteRegBuffered");
+  pOPL3_GenerateStream=(void(*)(opl3_chip*,int16_t*,uint32_t))(void*)GetProcAddress(fmDll,"OPL3_GenerateStream");
+  if (!pOPL3_Reset || !pOPL3_WriteRegBuffered || !pOPL3_GenerateStream) {
+    FreeLibrary(fmDll);
+    fmDll=NULL;
+    return 0;
+  }
+  fmDllReady=1;
+  return 1;
+}
+#endif
 static void fmStopWave(void) {
   if (wave) {
     waveOutReset(wave);
@@ -152,8 +185,14 @@ static DWORD WINAPI fmRun(void *arg) {
 }
 static void fmDisplay(void) {
   char line[180];
-  wsprintfA(line,"FM volume  %ld%%",fmLevel);
+  wsprintfA(line,"FM vol  %ld%%",fmLevel);
   SetWindowTextA(fmLabel,line);
+#ifdef FM_DYNAMIC
+  if (!fmDllReady) {
+    SetWindowTextA(fmState,"FM unavailable (OPLFAST.DLL missing)\r\nMIDI routes unaffected");
+    return;
+  }
+#endif
   if (fmConflict) wsprintfA(line,"FM conflict at %03lXh. %s",fmConflict&65535,
       fmConflict&65536?"Rollback failed!":"Driver inactive.");
   else if (fmError) wsprintfA(line,"FM stopped (error %lu). Check device and reset.",fmError);
