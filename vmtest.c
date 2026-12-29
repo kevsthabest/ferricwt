@@ -40,5 +40,35 @@ int main(void) {
   u8 xg[]={0xf0,0x43,0x10,0x4c,0x00,0x00,0x7e,0x00,0xf7};
   for(unsigned i=0;i<sizeof xg;i++) mpu_data(&port,xg[i]);
   assert(take()==MPU_SILENCE && !take());
+  /* Intelligent-mode MPU-401: reset exits UART, version/rev/tempo queries */
+  mpu_command(&port,0xff);
+  assert(mpu_status(&port)==0 && mpu_input(&port)==0xfe && !port.uart);
+  assert(take()==MPU_SILENCE && !take());
+  mpu_command(&port,0xac);
+  assert(mpu_input(&port)==0xfe && mpu_input(&port)==0x15 && mpu_status(&port)==0x80);
+  mpu_command(&port,0xad);
+  assert(mpu_input(&port)==0xfe && mpu_input(&port)==0x01);
+  mpu_command(&port,0xe0);
+  assert(mpu_input(&port)==0xfe);
+  mpu_data(&port,120);
+  mpu_command(&port,0xaf);
+  assert(mpu_input(&port)==0xfe && mpu_input(&port)==120);
+  /* 0xD0 Want to Send Data: short MIDI note on + program change */
+  mpu_command(&port,0xd0);
+  assert(mpu_input(&port)==0xfe);
+  mpu_data(&port,0x90); mpu_data(&port,64); mpu_data(&port,100);
+  mpu_data(&port,99); /* stray byte after wantData completes is ignored */
+  assert(take()==0x644090 && !take());
+  mpu_command(&port,0xd1);
+  assert(mpu_input(&port)==0xfe);
+  mpu_data(&port,0xc2); mpu_data(&port,48);
+  assert(take()==0x30c2 && !take());
+  /* 0xDF Want to Send SysEx (GS Reset) + 0x30 All Notes Off */
+  mpu_command(&port,0xdf);
+  assert(mpu_input(&port)==0xfe);
+  for(unsigned i=0;i<sizeof gs;i++) mpu_data(&port,gs[i]);
+  assert(take()==MPU_SILENCE && !take());
+  mpu_command(&port,0x30);
+  assert(mpu_input(&port)==0xfe && take()==MPU_SILENCE && !take());
   return 0;
 }
