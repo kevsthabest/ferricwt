@@ -7,12 +7,14 @@
 #include <commctrl.h>
 #include "manager_core.h"
 #include "profile_core.h"
+#include "autorelease_core.h"
 
-enum { BANK=101, VOL, AUTO, RELEASE, EXIT_APP, HIDE_APP, TRAY=WM_APP+1 };
+enum { BANK=101, VOL, AUTO, RELEASE, EXIT_APP, HIDE_APP, TRAY=WM_APP+1,
+       HOTKEY_RESET=1, TRAY_RESET_ALL=206, TRAY_AUTORELEASE=207 };
 static HWND win, banks, status, meter, counts, more, volBar, volText, autostart, release;
 static NOTIFYICONDATAA icon;
 static UINT restartShell;
-static BOOL inTray;
+static BOOL inTray, hotkeyActive;
 static char exe[MAX_PATH], ini[MAX_PATH], path[MAX_PATH], saved[MAX_PATH];
 static const char title[]="Ferric Audio Manager";
 static const char runkey[]="Software\\Microsoft\\Windows\\CurrentVersion\\Run";
@@ -23,6 +25,8 @@ static HANDLE worker, mpu=INVALID_HANDLE_VALUE;
 static Sf2Bank bank;
 static SynthState synth;
 static int saveBank, saveVol, volDirty, volPct=100, failed, shutting;
+static int autoRelease=1;
+static DWORD autoReleaseMs=AR_MIDI_DEFAULT_S*1000u;
 static DWORD bridgeError;
 static const char *bridge="Waiting for bank";
 static ProfileTable profiles;
@@ -32,6 +36,7 @@ static char activeProfile[PROFILE_KEY_MAX];
 
 #define FM_DYNAMIC
 #include "fm_host.h"
+static MidiAutoRelease midiAr;
 static void silence(void) {
   vxd_all_off();
   synth_init(&synth);
@@ -41,6 +46,10 @@ static void play(u32 v) {
   if (v==FM_RESET || s==255) silence();
   else if (s>=128 && s<240)
     synth_handle_midi(&synth,&bank,s,(v>>8)&127,(v>>16)&127);
+}
+static void play_dos(u32 v) {
+  midi_ar_on_event(&midiAr,v==FM_RESET || (u8)v==255,GetTickCount());
+  play(v);
 }
 static void disarm(void) {
   if (mpu!=INVALID_HANDLE_VALUE) {
@@ -79,6 +88,7 @@ static void arm(void) {
   else if (!request(FM_ARM,&p) || !valid_batch(&p)) bridge="Cannot arm DOS bridge";
   else {
     new_arm(&router);
+    midi_ar_reset(&midiAr);
     bridge="Windows and DOS ready";
     return;
   }
@@ -88,11 +98,22 @@ static void arm(void) {
 static int poll_dos(void) {
   if (mpu==INVALID_HANDLE_VALUE) return 0;
   FmBatch p;
-  if (!request(FM_PULL,&p) || !consume(&router,&p,play)) {
+  if (!request(FM_PULL,&p) || !consume(&router,&p,play_dos)) {
     disarm();
     silence();
     router.mode=IDLE;
+    midi_ar_reset(&midiAr);
     bridge="DOS stopped. Use Reset MIDI";
+    return 0;
+  }
+  if (router.mode!=DOS_MIDI) {
+    midi_ar_reset(&midiAr);
+  } else if (midi_ar_should_release(&midiAr,autoRelease,1,GetTickCount(),autoReleaseMs)) {
+    disarm();
+    silence();
+    router.mode=IDLE;
+    ++midiAr.releases;
+    arm();
     return 0;
   }
   return p.count==FM_LIMIT;
@@ -360,6 +381,7 @@ static void shutdown(void) {
     fmWorker=NULL;
   }
   if (fmDll) { FreeLibrary(fmDll); fmDll=NULL; }
+  if (hotkeyActive) { UnregisterHotKey(win,HOTKEY_RESET); hotkeyActive=FALSE; }
   KillTimer(win,1);
   if (inTray) Shell_NotifyIconA(NIM_DELETE,&icon);
   InterlockedExchange(&g_abort,1);
@@ -379,6 +401,18 @@ static void shutdown(void) {
   PostQuitMessage(0);
 }
 
+static void reset_all(void) {
+  EnterCriticalSection(&lock);
+  if (router.mode==DOS_MIDI || router.mode==IDLE) {
+    disarm();
+    silence();
+    router.mode=IDLE;
+    arm();
+  }
+  LeaveCriticalSection(&lock);
+  if (fmDllReady) InterlockedExchange(&fmCommand,2);
+}
+
 static void scan(void);
 static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
   if (restartShell && msg==restartShell && !shutting) { tray(); return 0; }
@@ -389,6 +423,9 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
       if (!shutting && LOWORD(w)!=WA_INACTIVE) load_profiles();
       break;
     case WM_TIMER: if (!shutting) refresh(); return 0;
+    case WM_HOTKEY:
+      if (!shutting && w==HOTKEY_RESET) reset_all();
+      return 0;
     case WM_HSCROLL:
       if (!shutting && (HWND)l==volBar) {
         int pos=vol_clamp((int)SendMessageA(volBar,TBM_GETPOS,0,0));
@@ -421,7 +458,11 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         if (bcnt<=0) AppendMenuA(bankMenu,MF_STRING|MF_GRAYED,0,"(no banks)");
         AppendMenuA(menu,MF_POPUP,(UINT_PTR)bankMenu,"SoundFont");
         AppendMenuA(menu,MF_STRING|(autoProfile?MF_CHECKED:0),205,"Auto-switch by game");
+        AppendMenuA(menu,MF_STRING|(autoRelease?MF_CHECKED:MF_UNCHECKED),
+                    TRAY_AUTORELEASE,"Auto-release DOS");
         AppendMenuA(menu,MF_SEPARATOR,0,NULL);
+        AppendMenuA(menu,MF_STRING|((IsWindowEnabled(release)||fmDllReady)?0:MF_GRAYED),
+                    TRAY_RESET_ALL,"Reset All (Ctrl+Alt+F12)");
         AppendMenuA(menu,MF_STRING|(IsWindowEnabled(release)?0:MF_GRAYED),RELEASE,"Reset MIDI");
         AppendMenuA(menu,MF_STRING|(fmDllReady?0:MF_GRAYED),204,"Reset FM");
         AppendMenuA(menu,MF_SEPARATOR,0,NULL);
@@ -439,7 +480,9 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         } else if (cmd>=300 && cmd<332) {
           SendMessageA(banks,CB_SETCURSEL,cmd-300,0);
           choose();
-        } else if (cmd==RELEASE || cmd==204 || cmd==EXIT_APP) PostMessageA(h,WM_COMMAND,cmd,0);
+        } else if (cmd==TRAY_RESET_ALL || cmd==TRAY_AUTORELEASE ||
+                   cmd==RELEASE || cmd==204 || cmd==EXIT_APP)
+          PostMessageA(h,WM_COMMAND,cmd,0);
       }
       return 0;
     case WM_COMMAND:
@@ -457,6 +500,17 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
           break;
         case 203: if (!HIWORD(w) && fmDllReady) InterlockedExchange(&fmCommand,1); break;
         case 204: if (!HIWORD(w) && fmDllReady) InterlockedExchange(&fmCommand,2); break;
+        case TRAY_RESET_ALL: if (!HIWORD(w)) reset_all(); break;
+        case TRAY_AUTORELEASE:
+          if (!HIWORD(w)) {
+            EnterCriticalSection(&lock);
+            autoRelease=!autoRelease;
+            int ar=autoRelease;
+            LeaveCriticalSection(&lock);
+            InterlockedExchange(&fmAutoRelease,ar);
+            WritePrivateProfileStringA("Manager","AutoRelease",ar?"1":"0",ini);
+          }
+          break;
         case AUTO: if (!HIWORD(w)) startup_click(); break;
         case RELEASE:
           if (!HIWORD(w)) {
@@ -593,6 +647,13 @@ void __stdcall start(void) {
   int savedVol=vol_clamp((int)GetPrivateProfileIntA("Manager","Volume",100,ini));
   apply_volume_locked(savedVol,0);
   show_volume(savedVol);
+  autoRelease=GetPrivateProfileIntA("Manager","AutoRelease",1,ini)?1:0;
+  int arSec=ar_clamp_sec((int)GetPrivateProfileIntA("Manager","AutoReleaseSec",AR_MIDI_DEFAULT_S,ini),AR_MIDI_DEFAULT_S);
+  int fmArSec=ar_clamp_sec((int)GetPrivateProfileIntA("Manager","FMAutoReleaseSec",AR_FM_DEFAULT_S,ini),AR_FM_DEFAULT_S);
+  autoReleaseMs=(DWORD)arSec*1000u;
+  fmAutoRelease=autoRelease;
+  fmAutoReleaseBlocks=(LONG)((u32)fmArSec*AR_FM_BLOCKS_PER_SEC);
+  hotkeyActive=RegisterHotKey(win,HOTKEY_RESET,MOD_CONTROL|MOD_ALT,VK_F12);
   scan();
   icon.cbSize=88; /* ANSI v1 layout through szTip[64] */
   icon.hWnd=win;

@@ -11,12 +11,14 @@ static void (*pOPL3_GenerateStream)(opl3_chip *,int16_t *,uint32_t);
 #define OPL3_GenerateStream pOPL3_GenerateStream
 #endif
 #include "fm_render.h"
+#include "autorelease_core.h"
 #define SLOTS 8
 #define CAPACITY 4096
 #define BLOCK_TICKS 11932u
 static HWND fmLabel,fmState;
 static HANDLE fmWorker;
 static volatile LONG fmQuit,fmCommand,fmLevel=50;
+static volatile LONG fmAutoRelease=1,fmAutoReleaseBlocks=AR_FM_DEFAULT_S*AR_FM_BLOCKS_PER_SEC;
 static volatile DWORD fmWrites,fmExits,fmDry,fmDenied,fmError,fmConflict,fmOpenError,fmPeak;
 static volatile LONG fmReady,fmPlaying;
 static int fmDllReady;
@@ -27,6 +29,8 @@ static int16_t audio[SLOTS][2*FRAMES];
 static opl3_chip chip;
 static OplWrite pending[CAPACITY];
 static unsigned first,queued,slot,prepared,inflight,testing,cursor;
+static FmAutoRelease fmAr;
+static int fmNeedRelease;
 #ifdef FM_DYNAMIC
 static int fmLoadDll(const char *dirPrefix) {
   char dllPath[MAX_PATH+16];
@@ -57,12 +61,16 @@ static void fmStopWave(void) {
     wave=NULL;
   }
   prepared=inflight=slot=testing=first=queued=0;
+  fm_ar_reset(&fmAr);
+  fmNeedRelease=0;
   fmPlaying=0;
   fmPeak=0;
 }
 static int fmStartWave(unsigned now) {
   WAVEFORMATEX fmt={WAVE_FORMAT_PCM,2,RATE,RATE*4,4,16,0};
   OPL3_Reset(&chip,RATE);
+  fm_ar_reset(&fmAr);
+  fmNeedRelease=0;
   cursor=now-SLOTS*BLOCK_TICKS;
   MMRESULT e=waveOutOpen(&wave,WAVE_MAPPER,&fmt,0,0,CALLBACK_NULL);
   if (e) { wave=NULL; fmError=e; return 0; }
@@ -122,6 +130,10 @@ static void fmPump(unsigned now) {
     ++inflight;
     slot=(slot+1)%SLOTS;
     if (testing) --testing;
+    else if (fm_ar_step(&fmAr,(int)fmAutoRelease,1,fmWrites,fmPeak,(u32)fmAutoReleaseBlocks)) {
+      fmNeedRelease=1;
+      break;
+    }
   }
 }
 static int fmRequest(DWORD code,OplBatch *r) {
@@ -177,6 +189,11 @@ static DWORD WINAPI fmRun(void *arg) {
       if (!wave && queued && !fmError) fmStartWave(r.now);
     }
     if (wave && !fmError) fmPump(r.now);
+    if (fmNeedRelease && !fmError) {
+      fmNeedRelease=0;
+      fmDisconnect();
+      fmConnect();
+    }
     if (fmError && (wave || fmDevice!=INVALID_HANDLE_VALUE)) fmDisconnect();
     Sleep(wave || fmReady?1:20);
   }
