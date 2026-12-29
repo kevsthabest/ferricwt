@@ -24,6 +24,7 @@ if [[ $@ == dll ]]; then exit 0; fi
 $cc $flags -DFERRIC_FM -Wl,--entry,_start@0,--subsystem,windows fam.c fam_res.o libopl.a \
   -lshell32 -ladvapi32 -lwinmm -lgdi32 -luser32 -lkernel32 -lgcc -o FAMFM.EXE
 $cc $flags -Wl,--entry,_start@0,--subsystem,console fmbench.c libopl.a -luser32 -lkernel32 -lgcc -o FMBENCH.EXE
+nasm -f bin fmnote.asm -o FMNOTE.COM
 $cc $flags -c fm_entry.S -o fm_entry.o
 $cc $flags -c fmvxd.c -o fmvxd.o
 i686-w64-mingw32-ld -T ferricwt.ld --image-base 0x10000 --dynamicbase --nxcompat \

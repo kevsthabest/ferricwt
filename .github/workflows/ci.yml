@@ -170,7 +170,7 @@ jobs:
           /tmp/fwt-test/bin/python test_fm_vxd.py
           zip OPLSRC.zip fmdep/{opl3.c,opl3.h,wf_rom.h,LICENSE} fmshim.c fm.def build-fm.sh
           cp fmdep/LICENSE LGPL.TXT
-          host="FAMFM.EXE FMBENCH.EXE OPLFAST.DLL OPLSRC.zip LGPL.TXT FMHOST.TXT"
+          host="FAMFM.EXE FMBENCH.EXE FMNOTE.COM OPLFAST.DLL OPLSRC.zip LGPL.TXT FMHOST.TXT"
           sha256sum $host | tee FMHOST.SHA
           zip FMHOST.zip $host FMHOST.SHA
           sha256sum FERRICFM.VXD FMDRV.TXT | tee FMDRV.SHA

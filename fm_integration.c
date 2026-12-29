@@ -22,7 +22,7 @@ typedef struct { LPSTR lpData; unsigned dwBufferLength,dwFlags; } WAVEHDR;
 #define wsprintfA(...) ((void)0)
 static Bridge sim;
 static unsigned now,submitted,signal,openCount,failWrite;
-static WAVEHDR *buffers[4];
+static WAVEHDR *buffers[8];
 static LONG InterlockedExchange(volatile LONG *v,LONG next) {
   LONG old=*v; *v=next; return old;
 }
@@ -57,8 +57,8 @@ static void waveOutClose(HWAVEOUT h) { assert(h && openCount); openCount--; }
 static int waveOutWrite(HWAVEOUT h,WAVEHDR *w,unsigned len) {
   assert(h && len==sizeof *w);
   if (failWrite) return 7;
-  assert(!buffers[submitted%4]);
-  buffers[submitted++%4]=w;
+  assert(!buffers[submitted%8]);
+  buffers[submitted++%8]=w;
   w->dwFlags=0;
   for (unsigned i=0;i<w->dwBufferLength;i++) signal+=w->lpData[i]!=0;
   return 0;
@@ -68,42 +68,42 @@ static void Sleep(int ms);
 static void Sleep(int ms) {
   static int step;
   static unsigned done;
-  assert(ms>0 && step<1100);
+  assert(ms>0 && step<1200);
   ++step;
   now+=1193;
   if (step%10==0 && done<submitted) {
-    if (buffers[done%4]) buffers[done%4]->dwFlags=WHDR_DONE;
-    buffers[done++%4]=NULL;
+    if (buffers[done%8]) buffers[done%8]->dwFlags=WHDR_DONE;
+    buffers[done++%8]=NULL;
   }
   if (step==1) fmCommand=1;
-  if (step==820) {
-    assert(!wave && submitted==80 && signal && !fmDry);
+  if (step==860) {
+    assert(!wave && submitted==80 && signal && !fmDry && !fmPeak);
     signal=0;
     static const u8 regs[][2]={{0x20,33},{0x23,33},{0x40,32},{0x43,12},
-      {0x60,240},{0x63,240},{0x80,7},{0x83,7},{0xa0,152},{0xb0,49}};
+      {0x60,240},{0x63,240},{0x80,7},{0x83,7},{0xc0,0x30},{0xa0,152},{0xb0,49}};
     for (unsigned i=0;i<sizeof regs/2;i++) {
       port_io(&sim,2,0x388,4,regs[i][0],now);
       port_io(&sim,2,0x389,4,regs[i][1],now);
     }
   }
-  if (step==920) {
-    assert(wave && signal && fmWrites==10 && !fmDry);
+  if (step==960) {
+    assert(wave && signal && fmPeak>0 && fmWrites==11 && !fmDry);
     end_vm(&sim,2);
   }
-  if (step==921) {
-    assert(!wave && !queued && !openCount && fmExits==1);
+  if (step==961) {
+    assert(!wave && !queued && !openCount && fmExits==1 && !fmPeak);
     failWrite=1;
     fmCommand=1;
   }
-  if (step==922) {
+  if (step==962) {
     assert(fmError==7 && !openCount && !fmReady && !sim.client);
     fmCommand=2;
   }
-  if (step==923) {
+  if (step==963) {
     assert(fmReady && !fmError);
     sim.lost=1;
   }
-  if (step==924) {
+  if (step==964) {
     assert(fmError==111 && !fmReady && !sim.client);
     fmQuit=1;
   }

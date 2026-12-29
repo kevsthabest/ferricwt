@@ -484,7 +484,8 @@ void __stdcall start(void) {
   fmLevel=level>100?50:level;
   DWORD fmTid=0;
   fmWorker=CreateThread(NULL,0,fmRun,NULL,0,&fmTid);
-  if (!fmWorker) fmError=GetLastError();
+  if (fmWorker) SetThreadPriority(fmWorker,THREAD_PRIORITY_HIGHEST);
+  else fmError=GetLastError();
 #endif
   UINT period=timeBeginPeriod(1);
   choose();

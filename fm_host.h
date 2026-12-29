@@ -1,13 +1,13 @@
 /* Pilot only. One worker owns the VxD handle, chip, wave device and buffers. */
 #include "fm_api.h"
 #include "fm_render.h"
-#define SLOTS 4
+#define SLOTS 8
 #define CAPACITY 4096
 #define BLOCK_TICKS 11932u
 static HWND fmLabel,fmState;
 static HANDLE fmWorker;
 static volatile LONG fmQuit,fmCommand,fmLevel=50;
-static volatile DWORD fmWrites,fmExits,fmDry,fmDenied,fmError,fmConflict,fmOpenError;
+static volatile DWORD fmWrites,fmExits,fmDry,fmDenied,fmError,fmConflict,fmOpenError,fmPeak;
 static volatile LONG fmReady,fmPlaying;
 static HANDLE fmDevice=INVALID_HANDLE_VALUE;
 static HWAVEOUT wave;
@@ -25,6 +25,7 @@ static void fmStopWave(void) {
   }
   prepared=inflight=slot=testing=first=queued=0;
   fmPlaying=0;
+  fmPeak=0;
 }
 static int fmStartWave(unsigned now) {
   WAVEFORMATEX fmt={WAVE_FORMAT_PCM,2,RATE,RATE*4,4,16,0};
@@ -58,6 +59,13 @@ static void fmBlock(int16_t *dest) {
   }
   OPL3_GenerateStream(&chip,dest+2*pos,FRAMES-pos);
   volume(dest,fmLevel);
+  DWORD peak=0;
+  for (unsigned i=0;i<2*FRAMES;i++) {
+    int s=dest[i];
+    DWORD a=(DWORD)(s<0?-s:s);
+    if (a>peak) peak=a;
+  }
+  fmPeak=peak;
   cursor+=BLOCK_TICKS;
 }
 static void fmPump(unsigned now) {
@@ -67,7 +75,12 @@ static void fmPump(unsigned now) {
     if (!inflight && testing!=1) ++fmDry;
   }
   if (testing==1 && !inflight) { fmStopWave(); return; }
-  if (!testing && (int)(now-cursor)>8*(int)BLOCK_TICKS) cursor=now-SLOTS*BLOCK_TICKS;
+  if (!testing) {
+    int want=(int)(SLOTS-inflight)*(int)BLOCK_TICKS;
+    int lead=(int)(now-cursor)-want;
+    if (lead>4*(int)BLOCK_TICKS || lead<-2*(int)BLOCK_TICKS)
+      cursor=now-(unsigned)want;
+  }
   while (inflight<SLOTS && testing!=1) {
     if (testing==21) OPL3_WriteRegBuffered(&chip,0xb0,0x11);
     fmBlock(audio[slot]);
@@ -98,7 +111,7 @@ static void fmDisconnect(void) {
 }
 static void fmConnect(void) {
   OplBatch r;
-  fmWrites=fmExits=fmDenied=fmConflict=fmError=fmOpenError=fmDry=0;
+  fmWrites=fmExits=fmDenied=fmConflict=fmError=fmOpenError=fmDry=fmPeak=0;
   fmDevice=CreateFileA("\\\\.\\FERRICFM",0,0,NULL,0,0,NULL);
   if (fmDevice==INVALID_HANDLE_VALUE) { fmOpenError=GetLastError(); return; }
   if (!fmRequest(OPLIO_INFO,&r)) return;
@@ -144,9 +157,9 @@ static void fmDisplay(void) {
   if (fmConflict) wsprintfA(line,"FM conflict at %03lXh. %s",fmConflict&65535,
       fmConflict&65536?"Rollback failed!":"Driver inactive.");
   else if (fmError) wsprintfA(line,"FM stopped (error %lu). Check device and reset.",fmError);
-  else if (fmReady) wsprintfA(line,"FM %s   Writes %lu   Exits %lu\r\nDenied %lu   Buffer gaps %lu",
-      fmPlaying?"playing":"ready",fmWrites,fmExits,fmDenied,fmDry);
-  else wsprintfA(line,"FM %s   Driver unavailable (%lu)\r\nBuffer gaps %lu",
-      fmPlaying?"test":"host only",fmOpenError,fmDry);
+  else if (fmReady) wsprintfA(line,"FM %s   Writes %lu   Exits %lu\r\nDenied %lu   Gaps %lu   Peak %lu",
+      fmPlaying?"playing":"ready",fmWrites,fmExits,fmDenied,fmDry,fmPeak);
+  else wsprintfA(line,"FM %s   Driver unavailable (%lu)\r\nGaps %lu   Peak %lu",
+      fmPlaying?"test":"host only",fmOpenError,fmDry,fmPeak);
   SetWindowTextA(fmState,line);
 }

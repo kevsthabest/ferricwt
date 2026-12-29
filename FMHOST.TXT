@@ -17,8 +17,12 @@ Keep OPLFAST.DLL beside both EXEs. Leave the normal FAM folder intact.
    Repeat with + and -, at zero (silent), and alongside a known MIDI file.
    Check that MIDI volume is independent, no gaps, hangs or stuck voices.
    Try Reset FM during the tone and Exit during a tone. X can hide to tray.
-   Reopen and confirm FM volume persisted. Report errors and buffer gaps.
+   Reopen and confirm FM volume persisted. Report errors, Gaps and Peak.
    Exit and restart the regular FAM. No DOS FM support in this leg.
+4. When Stage C (FERRICFM.VXD) is active, run FMNOTE.COM from a windowed
+   DOS prompt before testing games. It plays one ~800 ms OPL2 tone on
+   388h/389h matching Test FM; verify clean tone, rising Writes (12),
+   Peak > 0, and Gaps 0.
 
 The DLL contains Nuked OPL3, copyright 2013-2020 Nuke.YKT, fast changes
 copyright 2026 Tony Gies, LGPL 2.1 or later. See LGPL.TXT and OPLSRC.zip.
