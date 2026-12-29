@@ -101,7 +101,7 @@ static int cmd_test(const char *sf2Path, u8 prog) {
   st.prog[0] = prog & 0x7Fu;
   out_str("Playing hardware synth test (Program ");
   out_u32(prog);
-  out_str(" C-major arpeggio + chord + drums on voices 16..20)...\r\n");
+  out_str(" C-major arpeggio + chord + drums on voices 1..5)...\r\n");
 
   static const u8 notes[4] = { 60, 64, 67, 72 };
   for (int i = 0; i < 4 && !g_abort; i++) {

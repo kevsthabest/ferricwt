@@ -161,6 +161,23 @@ static BOOL WINAPI ctrl_handler(DWORD ctrlType) {
   return TRUE;
 }
 
+static u32 g_voiceMin = FERRICWT_VOICE_MIN;
+static u32 g_voiceCount = FERRICWT_VOICE_COUNT;
+static u32 g_voiceMask = FERRICWT_VOICE_MASK;
+
+static void probe_open_set_range(u32 ver) {
+  if (ver >= 0x00030000u) {
+    g_voiceMin = FERRICWT_VOICE_MIN;
+    g_voiceCount = FERRICWT_VOICE_COUNT;
+    g_voiceMask = FERRICWT_VOICE_MASK;
+  } else {
+    /* Legacy 0.2.0 VxD: keep 16..30 (15 voices), excluding capture ch 31. */
+    g_voiceMin = 16u;
+    g_voiceCount = 15u;
+    g_voiceMask = 0x7FFF0000u;
+  }
+}
+
 static int probe_open(void) {
   g_vxd = CreateFileA("\\\\.\\FERRICWT", 0, 0, NULL, 0,
                       FILE_FLAG_DELETE_ON_CLOSE, NULL);
@@ -195,6 +212,7 @@ static int probe_open(void) {
     g_vxd = INVALID_HANDLE_VALUE;
     return 0;
   }
+  probe_open_set_range(pr.version);
   out_str("FERRICWT v");
   out_hex32(pr.version);
   out_str(" ready: M5451 BAR0=");
@@ -346,21 +364,9 @@ static int upload_sf2_samples(const u8 *sf2Buf, Sf2Bank *bank, int filterOnly) {
 }
 
 /* -------------------------------------------------------------------------
- * 16-voice GM Hardware Synth Engine (M5451 channels 16..31)
+ * 30-voice GM/GS/XG Hardware Synth Engine (M5451 channels 1..30)
  * ------------------------------------------------------------------------- */
-typedef struct {
-  u8  active;
-  u8  sustained;
-  u8  ch;
-  u8  note;
-  u8  vel;
-  u8  extraAtten;
-  i16 zonePan;
-  u32 sampleRate;
-  u8  rootKey;
-  i16 tuneCents;
-  u32 age;
-} HwVoice;
+#include "voice_alloc.h"
 
 typedef struct {
   u8  prog[16];
@@ -425,7 +431,7 @@ static void synth_voice_stop(SynthState *st, u32 slot) {
   if (!st->v[slot].active)
     return;
   FerricWtVoiceOff off;
-  off.voice = FERRICWT_VOICE_MIN + slot;
+  off.voice = g_voiceMin + slot;
   DWORD ret = 0;
   DeviceIoControl(g_vxd, IOCTL_FERRICWT_VOICE_OFF, &off, sizeof(off), NULL, 0, &ret, NULL);
   st->v[slot].active = 0;
@@ -433,7 +439,7 @@ static void synth_voice_stop(SynthState *st, u32 slot) {
 }
 
 static void synth_note_off(SynthState *st, u8 ch, u8 note) {
-  for (u32 i = 0; i < FERRICWT_VOICE_COUNT; i++) {
+  for (u32 i = 0; i < g_voiceCount; i++) {
     if (st->v[i].active && st->v[i].ch == ch && st->v[i].note == note) {
       if (st->sustain[ch]) {
         st->v[i].sustained = 1;
@@ -460,34 +466,8 @@ static void synth_note_on(SynthState *st, const Sf2Bank *bank,
                                synth_bend_range_cents(st, ch), &vp))
     return;
 
-  /* Re-trigger same (ch, note) if already active, else free slot, else oldest */
-  u32 slot = 0;
-  int found = 0;
-  for (u32 i = 0; i < FERRICWT_VOICE_COUNT; i++) {
-    if (st->v[i].active && st->v[i].ch == ch && st->v[i].note == note) {
-      slot = i;
-      found = 1;
-      break;
-    }
-  }
-  if (!found) {
-    for (u32 i = 0; i < FERRICWT_VOICE_COUNT; i++) {
-      if (!st->v[i].active) {
-        slot = i;
-        found = 1;
-        break;
-      }
-    }
-  }
-  if (!found) {
-    u32 bestAge = 0xFFFFFFFFu;
-    for (u32 i = 0; i < FERRICWT_VOICE_COUNT; i++) {
-      if (st->v[i].age < bestAge) {
-        bestAge = st->v[i].age;
-        slot = i;
-      }
-    }
-  }
+  u32 slot = voice_select_slot(st->v, g_voiceCount, ch, note);
+  u8 volAtten = calc_atten(vel, st->vol[ch], st->expr[ch], vp.extraAtten);
 
   const Sf2Sample *s = &bank->samples[z->sampleId];
   HwVoice *hv = &st->v[slot];
@@ -497,6 +477,7 @@ static void synth_note_on(SynthState *st, const Sf2Bank *bank,
   hv->note = note;
   hv->vel = vel;
   hv->extraAtten = vp.extraAtten;
+  hv->curAtten = volAtten;
   hv->zonePan = vp.panTenths;
   hv->sampleRate = s->sampleRate;
   hv->rootKey = z->rootKey;
@@ -505,12 +486,12 @@ static void synth_note_on(SynthState *st, const Sf2Bank *bank,
   st->notesPlayed++;
 
   FerricWtVoiceOn on;
-  on.voice = FERRICWT_VOICE_MIN + slot;
+  on.voice = g_voiceMin + slot;
   on.lbaPhys = vp.lbaPhys;
   on.cso = vp.cso;
   on.eso = vp.eso;
   on.delta = vp.delta;
-  on.volAtten = calc_atten(vel, st->vol[ch], st->expr[ch], vp.extraAtten);
+  on.volAtten = volAtten;
   on.pan = calc_pan(st->pan[ch], vp.panTenths);
   on.looping = vp.looping;
   DWORD ret = 0;
@@ -518,15 +499,16 @@ static void synth_note_on(SynthState *st, const Sf2Bank *bank,
 }
 
 static void synth_update_ch_vol_pan(SynthState *st, u8 ch) {
-  for (u32 i = 0; i < FERRICWT_VOICE_COUNT; i++) {
+  for (u32 i = 0; i < g_voiceCount; i++) {
     HwVoice *hv = &st->v[i];
     if (!hv->active || hv->ch != ch)
       continue;
     FerricWtVoiceUpdate u;
-    u.voice = FERRICWT_VOICE_MIN + i;
+    u.voice = g_voiceMin + i;
     u.flags = FERRICWT_UPD_VOL_PAN;
     u.delta = 0;
     u.volAtten = calc_atten(hv->vel, st->vol[ch], st->expr[ch], hv->extraAtten);
+    hv->curAtten = u.volAtten;
     u.pan = calc_pan(st->pan[ch], hv->zonePan);
     DWORD ret = 0;
     DeviceIoControl(g_vxd, IOCTL_FERRICWT_VOICE_UPDATE, &u, sizeof(u), NULL, 0, &ret, NULL);
@@ -537,12 +519,12 @@ static void synth_update_ch_pitch(SynthState *st, u8 ch) {
   if (ch == 9u || st->bankMsb[ch] == 127u)
     return;
   u16 rangeCents = synth_bend_range_cents(st, ch);
-  for (u32 i = 0; i < FERRICWT_VOICE_COUNT; i++) {
+  for (u32 i = 0; i < g_voiceCount; i++) {
     HwVoice *hv = &st->v[i];
     if (!hv->active || hv->ch != ch)
       continue;
     FerricWtVoiceUpdate u;
-    u.voice = FERRICWT_VOICE_MIN + i;
+    u.voice = g_voiceMin + i;
     u.flags = FERRICWT_UPD_DELTA;
     u.delta = sf2_compute_delta_range(hv->sampleRate, hv->rootKey, hv->note,
                                       st->bend[ch], hv->tuneCents, rangeCents);
@@ -601,13 +583,13 @@ static void synth_handle_midi(SynthState *st, const Sf2Bank *bank,
       u8 on = (d2 >= 64u) ? 1u : 0u;
       st->sustain[ch] = on;
       if (!on) {
-        for (u32 i = 0; i < FERRICWT_VOICE_COUNT; i++) {
+        for (u32 i = 0; i < g_voiceCount; i++) {
           if (st->v[i].active && st->v[i].ch == ch && st->v[i].sustained)
             synth_voice_stop(st, i);
         }
       }
     } else if (d1 == 120u || d1 == 123u) {
-      for (u32 i = 0; i < FERRICWT_VOICE_COUNT; i++) {
+      for (u32 i = 0; i < g_voiceCount; i++) {
         if (st->v[i].active && st->v[i].ch == ch)
           synth_voice_stop(st, i);
       }

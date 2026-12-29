@@ -2,7 +2,8 @@
  * Static Win98 SE LE VxD for ALi M5451 (PCI 10B9:5451) hardware wavetable:
  *   - Read-only PCI + M5451 register probe (IOCTL_FERRICWT_PROBE)
  *   - Physically contiguous <1 GiB DMA slab allocator via VMM _PageAllocate
- *   - Hardware voice control strictly isolated to upper channels 16..31
+ *   - Hardware voice control strictly isolated to channels 1..30
+ *     (0=stock playback, 31=stock capture excluded in ring 0)
  *     (Phase 1A hardware probe proved stock ALi51WDM.sys only uses channel 0)
  *   - Atomic GC_CIR low-byte save/restore under cli/sti so stock Wave/Mixer
  *     state is never disturbed. */
