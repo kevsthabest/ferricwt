@@ -589,6 +589,11 @@ static int sf2_resolve_voice_range(const Sf2Bank *bank, const Sf2Zone *z,
                 relLoopS >= relStart && relLoopE > relLoopS + 8 &&
                 relLoopE <= relEnd;
 
+#define SF2_MAX_LOOP_SAMPLES 65535u
+#define SF2_XFADE_MAX        512u
+#define SF2_XFADE_MIN        32u
+#define SF2_SEAM_THRESH      128
+
   u32 baseOff, lenSamples;
   if (looping) {
     baseOff = (u32)relLoopS;
@@ -597,8 +602,8 @@ static int sf2_resolve_voice_range(const Sf2Bank *bank, const Sf2Zone *z,
     baseOff = (u32)relStart;
     lenSamples = (u32)(relEnd - relStart);
   }
-  if (lenSamples > 65535u)
-    lenSamples = 65535u;
+  if (lenSamples > SF2_MAX_LOOP_SAMPLES)
+    lenSamples = SF2_MAX_LOOP_SAMPLES;
   if (lenSamples < 4u)
     return 0;
 
@@ -618,6 +623,101 @@ static int sf2_resolve_voice(const Sf2Bank *bank, const Sf2Zone *z,
                              u8 note, i16 bend14, int isDrum,
                              Sf2VoiceParams *out) {
   return sf2_resolve_voice_range(bank, z, note, bend14, isDrum, 200u, out);
+}
+
+/* Smooth the effective hardware loop seam for a 16-bit PCM upload chunk.
+ *
+ * The ALi M5451 ESO register is 16-bit (max 65535 samples), so any SF2 loop
+ * longer than 65535 samples wraps at relLoopS + 65535 rather than relLoopE,
+ * producing a hard single-sample amplitude step. Native SF2 loops with a
+ * seam step > SF2_SEAM_THRESH are also smoothed.
+ *
+ * Strategy (preserving full sample rate and exact pitch):
+ * 1. If relLoopS >= 32: crossfade the last xfade samples before effLoopE
+ *    from src[effLoopE - xfade + k] into src[relLoopS - xfade + k], which
+ *    flows continuously into src[relLoopS] at the hardware wrap.
+ * 2. Else if effLoopE + 32 <= lenSamples: crossfade the first xfade samples
+ *    at relLoopS from src[effLoopE + k] into src[relLoopS + k], so
+ *    src[effLoopE - 1] flows continuously into dst[relLoopS].
+ * 3. Fallback: linearly distribute the seam delta across the last xfade
+ *    samples before effLoopE. */
+static void sf2_smooth_loop_chunk(u8 *dstChunk, u32 chunkStart, u32 chunkSamples,
+                                  const u8 *srcPcm, u32 lenSamples,
+                                  u32 relLoopS, u32 relLoopE) {
+  if (!dstChunk || !srcPcm || !chunkSamples || lenSamples < 256u)
+    return;
+  if (relLoopS >= lenSamples || relLoopE > lenSamples || relLoopE <= relLoopS + 8u)
+    return;
+
+  u32 origLoopLen = relLoopE - relLoopS;
+  u32 effLoopLen = (origLoopLen > SF2_MAX_LOOP_SAMPLES) ? SF2_MAX_LOOP_SAMPLES : origLoopLen;
+  if (effLoopLen < 256u)
+    return;
+
+  u32 effLoopE = relLoopS + effLoopLen;
+  i32 endVal = (i32)sf2_rds16(srcPcm + (effLoopE - 1u) * 2u);
+  i32 startVal = (i32)sf2_rds16(srcPcm + relLoopS * 2u);
+  i32 seamDiff = startVal - endVal;
+  if (seamDiff < 0) seamDiff = -seamDiff;
+  if (origLoopLen <= SF2_MAX_LOOP_SAMPLES && seamDiff <= SF2_SEAM_THRESH)
+    return;
+
+  u32 maxFade = effLoopLen / 8u;
+  if (maxFade > SF2_XFADE_MAX) maxFade = SF2_XFADE_MAX;
+
+  u32 chunkEnd = chunkStart + chunkSamples;
+  if (relLoopS >= SF2_XFADE_MIN) {
+    u32 xfade = (relLoopS < maxFade) ? relLoopS : maxFade;
+    u32 winS = effLoopE - xfade;
+    u32 winE = effLoopE;
+    u32 lo = (chunkStart > winS) ? chunkStart : winS;
+    u32 hi = (chunkEnd < winE) ? chunkEnd : winE;
+    for (u32 idx = lo; idx < hi; idx++) {
+      u32 k = idx - winS;
+      u32 w = k + 1u;
+      i32 a = (i32)sf2_rds16(srcPcm + idx * 2u);
+      i32 b = (i32)sf2_rds16(srcPcm + (relLoopS - xfade + k) * 2u);
+      i32 out = (a * (i32)(xfade + 1u - w) + b * (i32)w) / (i32)(xfade + 1u);
+      u32 o = (idx - chunkStart) * 2u;
+      dstChunk[o] = (u8)(out & 0xFF);
+      dstChunk[o + 1u] = (u8)((out >> 8) & 0xFF);
+    }
+  } else if (effLoopE + SF2_XFADE_MIN <= lenSamples) {
+    u32 avail = lenSamples - effLoopE;
+    u32 xfade = (avail < maxFade) ? avail : maxFade;
+    u32 winS = relLoopS;
+    u32 winE = relLoopS + xfade;
+    u32 lo = (chunkStart > winS) ? chunkStart : winS;
+    u32 hi = (chunkEnd < winE) ? chunkEnd : winE;
+    for (u32 idx = lo; idx < hi; idx++) {
+      u32 k = idx - winS;
+      u32 w = k + 1u;
+      i32 a = (i32)sf2_rds16(srcPcm + (effLoopE + k) * 2u);
+      i32 b = (i32)sf2_rds16(srcPcm + idx * 2u);
+      i32 out = (a * (i32)(xfade + 1u - w) + b * (i32)w) / (i32)(xfade + 1u);
+      u32 o = (idx - chunkStart) * 2u;
+      dstChunk[o] = (u8)(out & 0xFF);
+      dstChunk[o + 1u] = (u8)((out >> 8) & 0xFF);
+    }
+  } else {
+    u32 xfade = maxFade;
+    u32 winS = effLoopE - xfade;
+    u32 winE = effLoopE;
+    i32 delta = startVal - endVal;
+    u32 lo = (chunkStart > winS) ? chunkStart : winS;
+    u32 hi = (chunkEnd < winE) ? chunkEnd : winE;
+    for (u32 idx = lo; idx < hi; idx++) {
+      u32 k = idx - winS;
+      u32 w = k + 1u;
+      i32 a = (i32)sf2_rds16(srcPcm + idx * 2u);
+      i32 out = a + (delta * (i32)w) / (i32)(xfade + 1u);
+      if (out > 32767) out = 32767;
+      if (out < -32768) out = -32768;
+      u32 o = (idx - chunkStart) * 2u;
+      dstChunk[o] = (u8)(out & 0xFF);
+      dstChunk[o + 1u] = (u8)((out >> 8) & 0xFF);
+    }
+  }
 }
 
 #endif /* SF2_CORE_H */

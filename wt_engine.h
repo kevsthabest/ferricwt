@@ -333,6 +333,11 @@ static int upload_sf2_samples(const u8 *sf2Buf, Sf2Bank *bank, int filterOnly) {
       wh->offset = dstOff + srcOff;
       wh->length = chunk;
       fwt_copy(tmp + sizeof(FerricWtWriteIn), srcPcm + srcOff, chunk);
+      sf2_smooth_loop_chunk(tmp + sizeof(FerricWtWriteIn),
+                            srcOff / 2u, chunk / 2u,
+                            srcPcm, lenSamples,
+                            (s->loopStart >= s->start) ? (s->loopStart - s->start) : 0u,
+                            (s->loopEnd >= s->start) ? (s->loopEnd - s->start) : 0u);
       DWORD ret = 0;
       if (!DeviceIoControl(g_vxd, IOCTL_FERRICWT_WRITE_SLAB,
                            tmp, sizeof(FerricWtWriteIn) + chunk,
