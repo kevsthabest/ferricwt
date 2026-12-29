@@ -1,0 +1,33 @@
+FerricFM B | Win98 SE host trial | No restart, registry edit or new VxD
+
+Use the accepted FerricWT installation. Verify FMHOST.zip against its
+sidecar and every file against FMHOST.SHA after copying to C:\FMHOST.
+Keep OPLFAST.DLL beside both EXEs. Leave the normal FAM folder intact.
+
+1. In Windows run FMBENCH > BENCH.TXT. This is silent. Record both lines.
+   Nonzero samples required. Divide elapsed ms by 5000 for approximate
+   single-CPU load at real time, excluding wave, game and scheduling.
+   Stop if either takes 5000 ms or more. Report limited headroom.
+2. Exit FAM from its tray, close MIDI apps. Run FAMFM.EXE from C:\FMHOST.
+   It uses the same single instance guard, its own adjacent FAM.INI and
+   the existing MIDI driver. No Start with Windows option in this trial.
+   Expect FM host only, driver unavailable. Record the displayed code.
+3. Start with low speaker volume. Test FM produces a short steady tone
+   on the default wave device (48000 Hz, stereo, signed 16-bit PCM).
+   Repeat with + and -, at zero (silent), and alongside a known MIDI file.
+   Check that MIDI volume is independent, no gaps, hangs or stuck voices.
+   Try Reset FM during the tone and Exit during a tone. X can hide to tray.
+   Reopen and confirm FM volume persisted. Report errors, Gaps and Peak.
+   Exit and restart the regular FAM. No DOS FM support in this leg.
+4. When Stage C (FERRICFM.VXD) is active, run FMNOTE.COM from a windowed
+   DOS prompt before testing games. It plays one ~800 ms OPL2 tone on
+   388h/389h matching Test FM; verify clean tone, rising Writes (12),
+   Peak > 0, and Gaps 0.
+
+The DLL contains Nuked OPL3, copyright 2013-2020 Nuke.YKT, fast changes
+copyright 2026 Tony Gies, LGPL 2.1 or later. See LGPL.TXT and OPLSRC.zip.
+Source from sdz-mods/VOPL3 at 9518b9b4be2399d0573fe787c25f65f35ff16d13.
+To replace the library, extract OPLSRC.zip retaining directories, use
+bash build-fm.sh dll with i686 MinGW-w64, then replace OPLFAST.DLL with
+the ABI-compatible build while the apps are closed. Modification and
+reverse engineering for debugging such modifications are permitted.

@@ -30,12 +30,18 @@ jobs:
       - name: Build Win98 binaries (FERRICWT.VXD, ALIPROBE.EXE, ALISF2.EXE, FERRICPLAY.EXE)
         run: bash build.sh
 
+      - name: Build FM candidates and test timers, queues and PCM
+        run: bash build-fm.sh
+
       - name: Audit Win98 PE/LE headers, imports, and Pentium instructions
         run: |
           python3 - <<'PY'
           import struct, subprocess, re
 
           expected_dlls = {
+              'OPLFAST.DLL': set(),
+              'FAMFM.EXE': {'kernel32.dll','user32.dll','shell32.dll','winmm.dll','gdi32.dll','oplfast.dll'},
+              'FMBENCH.EXE': {'kernel32.dll','user32.dll','oplfast.dll'},
               'FAM.EXE': {'kernel32.dll','user32.dll','advapi32.dll','shell32.dll','winmm.dll','gdi32.dll'},
               'FMPU.EXE': {'kernel32.dll','user32.dll','winmm.dll'},
               'VMWATCH.EXE': {'kernel32.dll','user32.dll','winmm.dll'},
@@ -51,7 +57,7 @@ jobs:
               opt = pe + 24
               assert struct.unpack_from('<HH', b, opt + 40) == (4, 0), exe
               assert struct.unpack_from('<HH', b, opt + 48) == (4, 0), exe
-              assert struct.unpack_from('<H', b, opt + 68)[0] == (2 if exe in ('FERRICPLAY.EXE','FWHOST.EXE','FAM.EXE') else 3), exe
+              assert struct.unpack_from('<H', b, opt + 68)[0] == (2 if exe in ('FERRICPLAY.EXE','FWHOST.EXE','FAM.EXE','FAMFM.EXE','OPLFAST.DLL') else 3), exe
               assert struct.unpack_from('<H', b, opt + 70)[0] == 0, exe
               imp = subprocess.check_output(['i686-w64-mingw32-objdump', '-p', exe], text=True)
               dlls = re.findall(r'DLL Name:\s*(\S+)', imp)
@@ -157,4 +163,33 @@ jobs:
           path: |
             FAM.zip
             FAM.zip.sha256
+          if-no-files-found: error
+
+      - name: Exercise linked FM driver and seal independent kits
+        run: |
+          /tmp/fwt-test/bin/python test_fm_vxd.py
+          zip OPLSRC.zip fmdep/{opl3.c,opl3.h,wf_rom.h,LICENSE} fmshim.c fm.def build-fm.sh
+          cp fmdep/LICENSE LGPL.TXT
+          host="FAMFM.EXE FMBENCH.EXE FMNOTE.COM OPLFAST.DLL OPLSRC.zip LGPL.TXT FMHOST.TXT"
+          sha256sum $host | tee FMHOST.SHA
+          zip FMHOST.zip $host FMHOST.SHA
+          sha256sum FERRICFM.VXD FMDRV.TXT | tee FMDRV.SHA
+          zip FMDRV.zip FERRICFM.VXD FMDRV.TXT FMDRV.SHA
+          for kit in FMHOST.zip FMDRV.zip; do
+            unzip -t "$kit"
+            sha256sum "$kit" | tee "$kit.sha256"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FerricFM-B
+          path: |
+            FMHOST.zip
+            FMHOST.zip.sha256
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FerricFM-C
+          path: |
+            FMDRV.zip
+            FMDRV.zip.sha256
           if-no-files-found: error
