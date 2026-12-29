@@ -216,19 +216,49 @@ sendfix: .word 0xffff,0
  mov bx,0x3c8
  jmp notify
 sysex:
- # Only forward recognized reset, acknowledge other unsupported SysEx.
+ # Only forward recognized GM/GS/XG reset, acknowledge other SysEx.
  les di,[bp+10]
  test word ptr es:[di+16],2
  jz unprepared
- cmp dword ptr es:[di+4],6
- jne complete
+ mov eax,es:[di+4]
  les si,es:[di]
+ cmp eax,6
+ je sysex_gm
+ cmp eax,9
+ je sysex_xg
+ cmp eax,11
+ je sysex_gs
+ jmp complete
+sysex_gm:
  cmp word ptr es:[si],0x7ef0
  jne complete
  cmp word ptr es:[si+3],0x0109
  jne complete
  cmp byte ptr es:[si+5],0xf7
  jne complete
+ jmp sysex_reset
+sysex_xg:
+ cmp word ptr es:[si],0x43f0
+ jne complete
+ cmp word ptr es:[si+3],0x004c
+ jne complete
+ cmp word ptr es:[si+5],0x7e00
+ jne complete
+ cmp word ptr es:[si+7],0xf700
+ jne complete
+ jmp sysex_reset
+sysex_gs:
+ cmp word ptr es:[si],0x41f0
+ jne complete
+ cmp word ptr es:[si+3],0x1242
+ jne complete
+ cmp word ptr es:[si+5],0x0040
+ jne complete
+ cmp word ptr es:[si+7],0x007f
+ jne complete
+ cmp word ptr es:[si+9],0xf741
+ jne complete
+sysex_reset:
  mov bx,9
  call dispatch
  test ax,ax

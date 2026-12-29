@@ -23,7 +23,81 @@ static void test_delta_math(void) {
   u16 db = sf2_compute_delta(44100, 60, 60, 8191, 0);
   u16 dn = sf2_compute_delta(44100, 60, 62, 0, 0);
   assert(db + 12 >= dn && dn + 12 >= db);
+  /* RPN 0,0 pitch bend range: +/-12 semitones (1200 cents) -> +/-1 octave */
+  u16 up12 = sf2_compute_delta_range(48000, 60, 60, 8191, 0, 1200);
+  u16 dn12 = sf2_compute_delta_range(48000, 60, 60, -8192, 0, 1200);
+  assert(up12 >= 8160 && up12 <= 8200);
+  assert(dn12 == 2048);
+  /* 0 cents disables bend; 2400 cents (+/-24 st) -> -2 octaves at -8192 */
+  assert(sf2_compute_delta_range(48000, 60, 60, 8191, 0, 0) == 4096);
+  assert(sf2_compute_delta_range(48000, 60, 60, -8192, 0, 2400) == 1024);
   printf("PASS: sf2_compute_delta\n");
+}
+
+static void add_test_preset(Sf2Bank *b, u16 bankNum, u8 prog, u16 sampleId,
+                            u8 kLo, u8 kHi) {
+  u16 head = (u16)b->zoneCount;
+  Sf2Zone *z = &b->zones[b->zoneCount++];
+  memset(z, 0, sizeof(*z));
+  z->sampleId = sampleId;
+  z->keyLo = kLo; z->keyHi = kHi;
+  z->velLo = 0;   z->velHi = 127;
+  z->rootKey = 60;
+  Sf2Preset *p = &b->presets[b->presetCount++];
+  p->bank = bankNum;
+  p->prog = prog;
+  p->head = head;
+  p->len = 1;
+  if (bankNum == 0u) {
+    b->melodicHead[prog] = head;
+    b->melodicLen[prog] = 1;
+  } else if (bankNum == 128u && prog == 0u) {
+    b->drumHead = head;
+    b->drumLen = 1;
+  }
+}
+
+static void test_bank_and_drums(void) {
+  Sf2Bank *b = (Sf2Bank *)calloc(1, sizeof(Sf2Bank));
+  assert(b != NULL);
+  b->sampleCount = 16;
+  /* Capitals (bank 0) */
+  add_test_preset(b, 0, 0, 1, 0, 127);     /* Piano */
+  add_test_preset(b, 0, 6, 2, 0, 127);     /* Harpsichord capital */
+  add_test_preset(b, 0, 60, 3, 0, 127);    /* French Horn capital */
+  /* GS variations (CC0 MSB) & XG LSB variation */
+  add_test_preset(b, 8, 6, 4, 0, 127);     /* Harpsichord 2 (SC55 bank 8) */
+  add_test_preset(b, 1, 60, 5, 0, 127);    /* Fr.Horn 2 (SC55 bank 1) */
+  add_test_preset(b, 2, 16, 6, 0, 127);    /* Organ variation via LSB=2 */
+  /* Drum kits: SF2 spec bank 128 + Yamaha XG bank 127 */
+  add_test_preset(b, 128, 0, 10, 36, 36);  /* Standard Kit */
+  add_test_preset(b, 128, 8, 11, 36, 36);  /* Room Kit */
+  add_test_preset(b, 127, 0, 12, 36, 36);  /* XG Standard Kit */
+  add_test_preset(b, 127, 48, 13, 36, 36); /* XG Orchestra Kit */
+
+  /* Melodic bank 0, GS MSB variation, XG LSB variation, missing variation fallback */
+  assert(sf2_find_zone_bank(b, 0, 0, 0, 6, 60, 100)->sampleId == 2);
+  assert(sf2_find_zone_bank(b, 0, 8, 0, 6, 60, 100)->sampleId == 4);
+  assert(sf2_find_zone_bank(b, 0, 1, 0, 60, 60, 100)->sampleId == 5);
+  assert(sf2_find_zone_bank(b, 0, 0, 2, 16, 60, 100)->sampleId == 6);
+  assert(sf2_find_zone_bank(b, 0, 32, 0, 6, 60, 100)->sampleId == 2);
+  assert(sf2_find_zone_bank(b, 0, 0, 0, 99, 60, 100)->sampleId == 1);
+
+  /* Channel 10 (ch=9): bank 128 kit selection, XG fallback, standard kit fallback */
+  assert(sf2_find_zone_bank(b, 9, 0, 0, 0, 36, 100)->sampleId == 10);
+  assert(sf2_find_zone_bank(b, 9, 0, 0, 8, 36, 100)->sampleId == 11);
+  assert(sf2_find_zone_bank(b, 9, 0, 0, 48, 36, 100)->sampleId == 13);
+  assert(sf2_find_zone_bank(b, 9, 0, 0, 99, 36, 100)->sampleId == 10);
+  assert(sf2_find_zone_bank(b, 9, 0, 0, 0, 50, 100) == NULL);
+
+  /* XG drum bank (CC0=127) on non-9 channel: bank 127 -> 128 -> (127,0) -> (128,0) */
+  assert(sf2_find_zone_bank(b, 3, 127, 0, 48, 36, 100)->sampleId == 13);
+  assert(sf2_find_zone_bank(b, 3, 127, 0, 8, 36, 100)->sampleId == 11);
+  assert(sf2_find_zone_bank(b, 3, 127, 0, 99, 36, 100)->sampleId == 12);
+  assert(sf2_find_zone_bank(b, 3, 127, 0, 48, 50, 100) == NULL);
+
+  free(b);
+  printf("PASS: sf2_bank_and_drums\n");
 }
 
 static void test_smf_parser(void) {
@@ -117,6 +191,7 @@ static void test_real_sf2(const char *path) {
 
 int main(int argc, char **argv) {
   test_delta_math();
+  test_bank_and_drums();
   test_smf_parser();
   if (argc > 1)
     test_real_sf2(argv[1]);
