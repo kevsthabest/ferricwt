@@ -32,5 +32,13 @@ int main(void) {
   mpu_data(&port,60);
   mpu_reset(&port);
   assert(take()==MPU_SILENCE && !take() && !port.partial);
+  mpu_command(&port,0x3f);
+  assert(mpu_input(&port)==0xfe);
+  u8 gs[]={0xf0,0x41,0x10,0x42,0xf8,0x12,0x40,0x00,0x7f,0x00,0x41,0xf7};
+  for(unsigned i=0;i<sizeof gs;i++) mpu_data(&port,gs[i]);
+  assert(take()==MPU_SILENCE && !take());
+  u8 xg[]={0xf0,0x43,0x10,0x4c,0x00,0x00,0x7e,0x00,0xf7};
+  for(unsigned i=0;i<sizeof xg;i++) mpu_data(&port,xg[i]);
+  assert(take()==MPU_SILENCE && !take());
   return 0;
 }

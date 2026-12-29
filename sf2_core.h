@@ -5,8 +5,9 @@
 
 #include "ferricwt_proto.h"
 
-#define SF2_MAX_ZONES    4096u
-#define SF2_MAX_SAMPLES  1024u
+#define SF2_MAX_ZONES    12288u
+#define SF2_MAX_SAMPLES  2048u
+#define SF2_MAX_PRESETS  1024u
 
 typedef struct {
   u32 start;        /* sample index relative to sdta/smpl start */
@@ -40,14 +41,24 @@ typedef struct {
 } Sf2Zone;
 
 typedef struct {
+  u16 bank;
+  u8  prog;
+  u8  pad;
+  u16 head;
+  u16 len;
+} Sf2Preset;
+
+typedef struct {
   u32 sdtaOffset;       /* file byte offset of smpl PCM data */
   u32 sdtaBytes;        /* byte length of smpl PCM data */
   u32 sampleCount;
   u32 zoneCount;
+  u32 presetCount;
   u32 melodicPresetCount;
   u32 drumZoneCount;
   Sf2Sample samples[SF2_MAX_SAMPLES];
   Sf2Zone   zones[SF2_MAX_ZONES];
+  Sf2Preset presets[SF2_MAX_PRESETS];
   u16 melodicHead[128];
   u16 melodicLen[128];
   u16 drumHead;
@@ -241,7 +252,11 @@ static int sf2_parse(const u8 *buf, u32 len, Sf2Bank *bank) {
     if (s->origPitch > 127u) s->origPitch = 60u;
   }
 
-  /* Walk presets: bank 0 (GM melodic 0..127) and bank 128 prog 0 (GM drums). */
+  /* Two-pass preset walk:
+   * Pass 0: GM bank 0 (0..127) and standard GM drum kit (bank 128, prog 0)
+   *         so core GM voices are never starved by variation banks.
+   * Pass 1: all GS/XG variation banks (1..127) and extra drum kits (128, 1..127). */
+  for (int pass = 0; pass < 2; pass++)
   for (u32 pi = 0; pi + 1u < nPhdr; pi++) {
     const u8 *pe = phdr + pi * 38u;
     const u8 *peNext = phdr + (pi + 1u) * 38u;
@@ -251,14 +266,23 @@ static int sf2_parse(const u8 *buf, u32 len, Sf2Bank *bank) {
     u16 pb1 = sf2_rd16(peNext + 24);
     if (pb1 > nPbag || pb0 >= pb1)
       continue;
+    if (presetNum >= 128u || bankNum > 128u)
+      continue;
 
-    int isDrum = (bankNum == 128u && presetNum == 0u);
-    int isMelodic = (bankNum == 0u && presetNum < 128u);
-    if (!isDrum && !isMelodic)
+    int isCoreDrum = (bankNum == 128u && presetNum == 0u);
+    int isCoreMelodic = (bankNum == 0u);
+    int isCore = isCoreDrum || isCoreMelodic;
+    if ((pass == 0 && !isCore) || (pass == 1 && isCore))
       continue;
-    if (isMelodic && bank->melodicLen[presetNum] > 0)
-      continue;
-    if (isDrum && bank->drumLen > 0)
+
+    int dup = 0;
+    for (u32 k = 0; k < bank->presetCount; k++) {
+      if (bank->presets[k].bank == bankNum && bank->presets[k].prog == (u8)presetNum) {
+        dup = 1;
+        break;
+      }
+    }
+    if (dup || bank->presetCount >= SF2_MAX_PRESETS)
       continue;
 
     u16 zoneHead = (u16)bank->zoneCount;
@@ -378,11 +402,17 @@ static int sf2_parse(const u8 *buf, u32 len, Sf2Bank *bank) {
 
     u16 added = (u16)(bank->zoneCount - zoneHead);
     if (added > 0) {
-      if (isDrum) {
+      Sf2Preset *pr = &bank->presets[bank->presetCount++];
+      pr->bank = bankNum;
+      pr->prog = (u8)presetNum;
+      pr->pad = 0;
+      pr->head = zoneHead;
+      pr->len = added;
+      if (isCoreDrum) {
         bank->drumHead = zoneHead;
         bank->drumLen = added;
         bank->drumZoneCount = added;
-      } else {
+      } else if (isCoreMelodic) {
         bank->melodicHead[presetNum] = zoneHead;
         bank->melodicLen[presetNum] = added;
         bank->melodicPresetCount++;
@@ -400,10 +430,13 @@ static const u32 SF2_SEMITONE_FP16[12] = {
 };
 
 /* Compute ALi M5451 4.12 fixed-point phase step (delta = rate * 4096 / 48000).
- * `bend14` is signed 14-bit MIDI pitch bend (-8192..+8191, +/-2 semitones). */
-static u16 sf2_compute_delta(u32 sampleRate, u8 rootKey, u8 note,
-                             i16 bend14, i16 tuneCents) {
-  i32 bendCents = ((i32)bend14 * 200) / 8192;
+ * `bend14` is signed 14-bit MIDI pitch bend (-8192..+8191).
+ * `bendRangeCents` is half-range in cents (default 200 = +/-2 semitones). */
+static u16 sf2_compute_delta_range(u32 sampleRate, u8 rootKey, u8 note,
+                                   i16 bend14, i16 tuneCents,
+                                   u16 bendRangeCents) {
+  if (bendRangeCents > 4800u) bendRangeCents = 4800u;
+  i32 bendCents = ((i32)bend14 * (i32)bendRangeCents) / 8192;
   i32 totalCents = ((i32)note - (i32)rootKey) * 100 + (i32)tuneCents + bendCents;
 
   i32 semitones = totalCents / 100;
@@ -438,20 +471,62 @@ static u16 sf2_compute_delta(u32 sampleRate, u8 rootKey, u8 note,
   return (u16)d;
 }
 
-static const Sf2Zone *sf2_find_zone(const Sf2Bank *bank, u8 ch, u8 prog,
-                                    u8 note, u8 vel) {
-  u16 head, len;
-  if (ch == 9u) {
-    head = bank->drumHead;
-    len = bank->drumLen;
+static u16 sf2_compute_delta(u32 sampleRate, u8 rootKey, u8 note,
+                             i16 bend14, i16 tuneCents) {
+  return sf2_compute_delta_range(sampleRate, rootKey, note, bend14, tuneCents, 200u);
+}
+
+static const Sf2Preset *sf2_find_preset(const Sf2Bank *bank, u16 bankNum, u8 prog) {
+  for (u32 i = 0; i < bank->presetCount; i++) {
+    if (bank->presets[i].bank == bankNum && bank->presets[i].prog == prog)
+      return &bank->presets[i];
+  }
+  return 0;
+}
+
+/* Resolve preset using explicit GM/GS/XG bank and drum-kit rules:
+ * - XG drum bank (CC0=127): try (127, prog) -> (128, prog) -> (127, 0) -> (128, 0).
+ * - Channel 10 (ch=9): try (128, prog) -> (bankMsb, prog) -> (127, prog) -> (128, 0).
+ * - Melodic channels: try (bankMsb, prog) -> (bankLsb, prog) -> (0, prog) -> (0, 0). */
+static const Sf2Zone *sf2_find_zone_bank(const Sf2Bank *bank, u8 ch,
+                                         u8 bankMsb, u8 bankLsb, u8 prog,
+                                         u8 note, u8 vel) {
+  u8 p = prog & 0x7Fu;
+  u8 msb = bankMsb & 0x7Fu;
+  u8 lsb = bankLsb & 0x7Fu;
+  int isDrum = (ch == 9u || msb == 127u);
+  const Sf2Preset *pr = 0;
+
+  if (msb == 127u) {
+    pr = sf2_find_preset(bank, 127u, p);
+    if (!pr) pr = sf2_find_preset(bank, 128u, p);
+    if (!pr) pr = sf2_find_preset(bank, 127u, 0u);
+    if (!pr) pr = sf2_find_preset(bank, 128u, 0u);
+  } else if (ch == 9u) {
+    pr = sf2_find_preset(bank, 128u, p);
+    if (!pr && msb) pr = sf2_find_preset(bank, msb, p);
+    if (!pr) pr = sf2_find_preset(bank, 127u, p);
+    if (!pr) pr = sf2_find_preset(bank, 128u, 0u);
   } else {
-    u8 p = prog & 0x7Fu;
-    head = bank->melodicHead[p];
-    len = bank->melodicLen[p];
-    if (len == 0) {
-      /* Fallback to Piano (program 0) if bank omits a GM program */
-      head = bank->melodicHead[0];
-      len = bank->melodicLen[0];
+    if (msb) pr = sf2_find_preset(bank, msb, p);
+    if (!pr && lsb) pr = sf2_find_preset(bank, lsb, p);
+    if (!pr) pr = sf2_find_preset(bank, 0u, p);
+    if (!pr) pr = sf2_find_preset(bank, 0u, 0u);
+  }
+
+  u16 head = pr ? pr->head : 0u;
+  u16 len = pr ? pr->len : 0u;
+  if (len == 0) {
+    if (isDrum) {
+      head = bank->drumHead;
+      len = bank->drumLen;
+    } else {
+      head = bank->melodicHead[p];
+      len = bank->melodicLen[p];
+      if (len == 0) {
+        head = bank->melodicHead[0];
+        len = bank->melodicLen[0];
+      }
     }
   }
   if (len == 0)
@@ -470,7 +545,7 @@ static const Sf2Zone *sf2_find_zone(const Sf2Bank *bank, u8 ch, u8 prog,
     if (note >= z->keyLo && note <= z->keyHi)
       return z;
   }
-  if (ch == 9u)
+  if (isDrum)
     return 0; /* don't substitute wrong percussion sound */
 
   /* Pass 3: closest melodic key */
@@ -487,9 +562,14 @@ static const Sf2Zone *sf2_find_zone(const Sf2Bank *bank, u8 ch, u8 prog,
   return best;
 }
 
-static int sf2_resolve_voice(const Sf2Bank *bank, const Sf2Zone *z,
-                             u8 note, i16 bend14, int isDrum,
-                             Sf2VoiceParams *out) {
+static const Sf2Zone *sf2_find_zone(const Sf2Bank *bank, u8 ch, u8 prog,
+                                    u8 note, u8 vel) {
+  return sf2_find_zone_bank(bank, ch, 0u, 0u, prog, note, vel);
+}
+
+static int sf2_resolve_voice_range(const Sf2Bank *bank, const Sf2Zone *z,
+                                   u8 note, i16 bend14, int isDrum,
+                                   u16 bendRangeCents, Sf2VoiceParams *out) {
   if (!z || z->sampleId >= bank->sampleCount)
     return 0;
   const Sf2Sample *s = &bank->samples[z->sampleId];
@@ -525,13 +605,19 @@ static int sf2_resolve_voice(const Sf2Bank *bank, const Sf2Zone *z,
   out->lbaPhys = s->dmaPhys + baseOff * 2u;
   out->cso = 0;
   out->eso = (u16)(lenSamples - 1u);
-  out->delta = sf2_compute_delta(s->sampleRate, z->rootKey, note, bend14,
-                                 z->tuneCents);
+  out->delta = sf2_compute_delta_range(s->sampleRate, z->rootKey, note, bend14,
+                                       z->tuneCents, bendRangeCents);
   out->looping = (u8)(looping ? 1u : 0u);
   u32 ea = ((u32)z->attenCb * 4u) / 15u;
   out->extraAtten = (u8)(ea > 120u ? 120u : ea);
   out->panTenths = z->panTenths;
   return 1;
+}
+
+static int sf2_resolve_voice(const Sf2Bank *bank, const Sf2Zone *z,
+                             u8 note, i16 bend14, int isDrum,
+                             Sf2VoiceParams *out) {
+  return sf2_resolve_voice_range(bank, z, note, bend14, isDrum, 200u, out);
 }
 
 #endif /* SF2_CORE_H */

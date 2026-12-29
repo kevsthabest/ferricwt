@@ -364,15 +364,25 @@ typedef struct {
 
 typedef struct {
   u8  prog[16];
+  u8  bankMsb[16];
+  u8  bankLsb[16];
   u8  vol[16];
   u8  expr[16];
   u8  pan[16];
   u8  sustain[16];
+  u8  nrpnActive[16];
+  u8  bendSemi[16];
+  u8  bendCents[16];
+  u16 rpn[16];
   i16 bend[16];
   HwVoice v[FERRICWT_VOICE_COUNT];
   u32 ageSeq;
   u32 notesPlayed;
 } SynthState;
+
+static u16 synth_bend_range_cents(const SynthState *st, u8 ch) {
+  return (u16)st->bendSemi[ch] * 100u + (u16)st->bendCents[ch];
+}
 
 static volatile LONG master_atten;
 
@@ -404,6 +414,9 @@ static void synth_init(SynthState *st) {
     st->vol[c] = 100u;
     st->expr[c] = 127u;
     st->pan[c] = 64u;
+    st->rpn[c] = 0x7F7Fu;
+    st->bendSemi[c] = 2u;
+    st->bendCents[c] = 0u;
   }
   st->ageSeq = 1u;
 }
@@ -437,11 +450,14 @@ static void synth_note_on(SynthState *st, const Sf2Bank *bank,
     synth_note_off(st, ch, note);
     return;
   }
-  const Sf2Zone *z = sf2_find_zone(bank, ch, st->prog[ch], note, vel);
+  int isDrum = (ch == 9u || st->bankMsb[ch] == 127u);
+  const Sf2Zone *z = sf2_find_zone_bank(bank, ch, st->bankMsb[ch], st->bankLsb[ch],
+                                        st->prog[ch], note, vel);
   if (!z)
     return;
   Sf2VoiceParams vp;
-  if (!sf2_resolve_voice(bank, z, note, st->bend[ch], ch == 9u, &vp))
+  if (!sf2_resolve_voice_range(bank, z, note, st->bend[ch], isDrum,
+                               synth_bend_range_cents(st, ch), &vp))
     return;
 
   /* Re-trigger same (ch, note) if already active, else free slot, else oldest */
@@ -518,8 +534,9 @@ static void synth_update_ch_vol_pan(SynthState *st, u8 ch) {
 }
 
 static void synth_update_ch_pitch(SynthState *st, u8 ch) {
-  if (ch == 9u)
+  if (ch == 9u || st->bankMsb[ch] == 127u)
     return;
+  u16 rangeCents = synth_bend_range_cents(st, ch);
   for (u32 i = 0; i < FERRICWT_VOICE_COUNT; i++) {
     HwVoice *hv = &st->v[i];
     if (!hv->active || hv->ch != ch)
@@ -527,8 +544,8 @@ static void synth_update_ch_pitch(SynthState *st, u8 ch) {
     FerricWtVoiceUpdate u;
     u.voice = FERRICWT_VOICE_MIN + i;
     u.flags = FERRICWT_UPD_DELTA;
-    u.delta = sf2_compute_delta(hv->sampleRate, hv->rootKey, hv->note,
-                                st->bend[ch], hv->tuneCents);
+    u.delta = sf2_compute_delta_range(hv->sampleRate, hv->rootKey, hv->note,
+                                      st->bend[ch], hv->tuneCents, rangeCents);
     u.volAtten = 0;
     u.pan = 0;
     DWORD ret = 0;
@@ -548,7 +565,30 @@ static void synth_handle_midi(SynthState *st, const Sf2Bank *bank,
     synth_note_on(st, bank, ch, d1, d2);
     break;
   case 0xB0u:
-    if (d1 == 7u) {
+    if (d1 == 0u) {
+      st->bankMsb[ch] = d2 & 0x7Fu;
+    } else if (d1 == 32u) {
+      st->bankLsb[ch] = d2 & 0x7Fu;
+    } else if (d1 == 6u) {
+      if (!st->nrpnActive[ch] && st->rpn[ch] == 0x0000u) {
+        st->bendSemi[ch] = (d2 > 24u) ? 24u : d2;
+        st->bendCents[ch] = 0u;
+        synth_update_ch_pitch(st, ch);
+      }
+    } else if (d1 == 38u) {
+      if (!st->nrpnActive[ch] && st->rpn[ch] == 0x0000u) {
+        st->bendCents[ch] = (d2 > 99u) ? 99u : d2;
+        synth_update_ch_pitch(st, ch);
+      }
+    } else if (d1 == 98u || d1 == 99u) {
+      st->nrpnActive[ch] = 1u;
+    } else if (d1 == 100u) {
+      st->rpn[ch] = (u16)((st->rpn[ch] & 0xFF00u) | (u16)(d2 & 0x7Fu));
+      st->nrpnActive[ch] = 0u;
+    } else if (d1 == 101u) {
+      st->rpn[ch] = (u16)((st->rpn[ch] & 0x00FFu) | ((u16)(d2 & 0x7Fu) << 8));
+      st->nrpnActive[ch] = 0u;
+    } else if (d1 == 7u) {
       st->vol[ch] = d2;
       synth_update_ch_vol_pan(st, ch);
     } else if (d1 == 11u) {
@@ -576,6 +616,8 @@ static void synth_handle_midi(SynthState *st, const Sf2Bank *bank,
       st->expr[ch] = 127u;
       st->pan[ch] = 64u;
       st->sustain[ch] = 0u;
+      st->rpn[ch] = 0x7F7Fu;
+      st->nrpnActive[ch] = 0u;
       st->bend[ch] = 0;
     }
     break;

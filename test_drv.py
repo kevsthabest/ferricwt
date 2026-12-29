@@ -109,11 +109,27 @@ u.mem_write(0x50300,bytes.fromhex('f0 7e 7f 09 01 f7'))
 u.mem_write(0x50210,b'\x06')
 assert call(8,0x50000200)==0
 assert u.mem_read(0x50210,1)==b'\x03'
+# GS Reset (11B), XG System On (9B), and unrecognized 11B SysEx (completed, no reset)
+u.mem_write(0x50200,struct.pack('<II',0x50000300,11))
+u.mem_write(0x50300,bytes.fromhex('f0 41 10 42 12 40 00 7f 00 41 f7'))
+u.mem_write(0x50210,b'\x06')
+assert call(8,0x50000200)==0 and u.mem_read(0x50210,1)==b'\x03'
+u.mem_write(0x50200,struct.pack('<II',0x50000300,9))
+u.mem_write(0x50300,bytes.fromhex('f0 43 10 4c 00 00 7e 00 f7'))
+u.mem_write(0x50210,b'\x06')
+assert call(8,0x50000200)==0 and u.mem_read(0x50210,1)==b'\x03'
+u.mem_write(0x50200,struct.pack('<II',0x50000300,11))
+u.mem_write(0x50300,bytes.fromhex('f0 41 10 42 12 40 00 00 00 00 f7'))
+u.mem_write(0x50210,b'\x06')
+assert call(8,0x50000200)==0 and u.mem_read(0x50210,1)==b'\x03'
 assert call(9)==0 and call(4)==0 and call(7)==5
 assert packets==[
     (0,0,0x47a,73),(0,0,0x47a,73),(0,0,0x47a,73),(0xc000c000,0,0x47b,73),
     (0,3,0x470,73),(0,3,0x470,73),(123,1,0x477,73),(0x503c90,1,0x477,73),
-    (0,1,0x479,73),(0,1,0x479,73),(1,4,0x470,73)
+    (0,1,0x479,73),(0,1,0x479,73),(0,1,0x479,73),(0,1,0x479,73),(1,4,0x470,73)
 ],packets
-assert callbacks==[(0,p,567,m,12,3,1234) for p,m in [(0,0x3c7),(0x50000200,0x3c9),(0,0x3c8)]],callbacks
+assert callbacks==[(0,p,567,m,12,3,1234) for p,m in [
+    (0,0x3c7),(0x50000200,0x3c9),(0x50000200,0x3c9),
+    (0x50000200,0x3c9),(0x50000200,0x3c9),(0,0x3c8)
+]],callbacks
 print('NE adapter smoke passed')

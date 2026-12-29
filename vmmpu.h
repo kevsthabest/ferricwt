@@ -31,24 +31,37 @@ static void mpu_data(VmMpu *m,u8 b) {
   if (!m->uart) return;
   if (b==0xff) { mpu_reset(m); m->uart=1; return; }
   if (b>=0xf8) return;
-  /* Universal non-realtime GM System On. Ignore interleaved clocks. */
+  /* GM System On, Roland GS Reset, Yamaha XG System On. Ignore clocks. */
   if (b==0xf0) {
     m->status=m->partial=0;
     m->gm=1;
     return;
   }
   if (m->gm) {
-    if (m->gm==5 && b==0xf7) {
-      mpu_reset(m);
-      m->uart=1;
-      return;
+    static const u8 gm_s[]={0x7e,0x80,0x09,0x01,0xf7};
+    static const u8 gs_s[]={0x41,0x80,0x42,0x12,0x40,0x00,0x7f,0x00,0x41,0xf7};
+    static const u8 xg_s[]={0x43,0x80,0x4c,0x00,0x00,0x7e,0x00,0xf7};
+    if (m->gm==1) {
+      if (b==0x7e) { m->gm=0x11; return; }
+      if (b==0x41) { m->gm=0x21; return; }
+      if (b==0x43) { m->gm=0x31; return; }
+      m->gm=0;
+    } else {
+      u8 mode=m->gm>>4, pos=m->gm&15;
+      const u8 *seq=(mode==1)?gm_s:(mode==2)?gs_s:xg_s;
+      u8 len=(mode==1)?5u:(mode==2)?10u:8u;
+      u8 want=seq[pos];
+      if ((want==0x80 && b<128) || b==want) {
+        if ((u8)(pos+1)==len) {
+          mpu_reset(m);
+          m->uart=1;
+          return;
+        }
+        m->gm=(u8)((mode<<4)|(pos+1));
+        return;
+      }
+      m->gm=0;
     }
-    if ((m->gm==1 && b==0x7e) || (m->gm==2 && b<128) ||
-        (m->gm==3 && b==9) || (m->gm==4 && b==1)) {
-      ++m->gm;
-      return;
-    }
-    m->gm=0;
   }
   if (b&128) {
     m->status=b<0xf0 ? b : 0;
