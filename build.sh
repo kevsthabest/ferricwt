@@ -39,13 +39,11 @@ python3 pe2vxd.py --static ferrimpu.pe FERRIMPU.VXD FERRIMPU
 i686-w64-mingw32-gcc $CFLAGS -Wl,--entry,_start@0 -Wl,--subsystem,console -s fmpu.c -lwinmm -luser32 -lkernel32 -o FMPU.EXE
 
 i686-w64-mingw32-windres fam.rc -O coff -o fam_res.o
-i686-w64-mingw32-gcc $CFLAGS -Wl,--entry,_start@0 -Wl,--subsystem,windows \
-  -s fam.c fam_res.o -lshell32 -ladvapi32 -lwinmm -lgdi32 -luser32 -lkernel32 -lgcc -o FAM.EXE
 
 # 4. Normalize PE headers of Win32 tools to Win98 OS/Subsys 4.0
 python3 - <<'PY'
 import struct
-for name in ('ALIPROBE.EXE', 'ALISF2.EXE', 'FERRICPLAY.EXE','FWHOST.EXE','FWCHECK.EXE','VMWATCH.EXE','FMPU.EXE','FAM.EXE'):
+for name in ('ALIPROBE.EXE', 'ALISF2.EXE', 'FERRICPLAY.EXE','FWHOST.EXE','FWCHECK.EXE','VMWATCH.EXE','FMPU.EXE'):
     b = bytearray(open(name, 'rb').read())
     pe = struct.unpack_from('<I', b, 60)[0]
     opt = pe + 24

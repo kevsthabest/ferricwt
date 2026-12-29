@@ -2,7 +2,7 @@
 .intel_syntax noprefix
 .code16
 .text
-.global init,driverproc,modmessage,wep,dsfix,findfix,sendfix,callbackfix
+.global init,driverproc,modmessage,wep,dsfix,findfix,openfix,sendfix,postfix,volgetfix,volsetfix,callbackfix
 init:
  mov ax,1
  retf
@@ -32,13 +32,14 @@ drvend:
  retf 16
 
 # Shared auto-data segment: reserved bytes 0..15, handle, callback,
-# instance, callback flags, host HWND.
+# instance, callback flags, host HWND, session, cached WinMM volume.
 .equ handle,16
 .equ cb,18
 .equ inst,22
 .equ flags16,26
 .equ host,28
 .equ session,30
+.equ vol,32
 modmessage:
  push bp
  mov bp,sp
@@ -60,7 +61,7 @@ dsfix: .word 0xffff
  je ok
  jmp unsupported
 normal:
- cmp bx,9
+ cmp bx,11
  ja unsupported
  cmp bx,5
  je unsupported
@@ -72,6 +73,10 @@ normal:
  jne badid
  cmp bx,2
  je caps
+ cmp bx,10
+ je getvol
+ cmp bx,11
+ je setvol
  cmp bx,3
  je open
  cmp word ptr [host],0
@@ -104,15 +109,54 @@ copy:
  cld
  cs rep movsb
  jmp ok
-open:
- # Re-find the host on every open. A live host arbitrates ownership.
- push cs
- push offset classname
+getvol:
+ mov ax,[bp+10]
+ or ax,[bp+12]
+ jz invalparam
+ call find_host
+ test ax,ax
+ jz getvol_cached
+ push ax
+ push 0x47a
+ push 0
  push 0
  push 0
  .byte 0x9a
-findfix: .word 0xffff,0
- or ax,ax
+volgetfix: .word 0xffff,0
+ cmp dx,1
+ jne getvol_cached
+ mov dx,ax
+ mov [vol],ax
+ mov [vol+2],dx
+ jmp getvol_write
+getvol_cached:
+ mov ax,[vol]
+ mov dx,[vol+2]
+getvol_write:
+ les di,[bp+10]
+ mov es:[di],ax
+ mov es:[di+2],dx
+ jmp ok
+setvol:
+ mov eax,[bp+10]
+ mov [vol],eax
+ call find_host
+ test ax,ax
+ jz ok
+ push ax
+ push 0x47b
+ push 0
+ push dword ptr [bp+10]
+ .byte 0x9a
+volsetfix: .word 0xffff,0
+ jmp ok
+invalparam:
+ mov ax,11
+ jmp out
+open:
+ # Re-find the host on every open. A live host arbitrates ownership.
+ call find_host
+ test ax,ax
  jz missing
  push ax
  push ax
@@ -240,11 +284,19 @@ packet:
  .byte 0x9a
 postfix: .word 0xffff,0
  ret
+find_host:
+ push cs
+ push offset classname
+ push 0
+ push 0
+ .byte 0x9a
+findfix: .word 0xffff,0
+ ret
 classname: .asciz "FerricWT.M2"
 cap:
  .word 0xffff,1,0x0100
 name: .asciz "FerricWT ALi M5451"
  .fill 32-(.-name),1,0
  .word 2,16,16,0xffff
- .long 0
+ .long 1
 capend:
