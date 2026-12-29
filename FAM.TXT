@@ -23,8 +23,21 @@ One MIDI source at a time. Windows MIDI disarms DOS MIDI until the client
 closes. Close a DOS prompt to release a VM; if a game exits back to the
 same prompt, use Reset MIDI / Reset FM (from the window or tray menu).
 Exit FAM before using standalone FerricPlay. Wave shows ALi channel 0;
-Synth voices counts channels 16 through 31. Close or minimize hides to
-tray. Right-click the tray icon for Open, Reset MIDI, Reset FM, or Exit.
+Synth voices counts active FerricWT voices. Close or minimize hides to
+tray. Right-click the tray icon for Open, SoundFont (quick bank switch),
+Auto-switch by game, Reset MIDI, Reset FM, or Exit.
+
+Per-game SoundFont profiles (optional, off by default): enable
+"Auto-switch by game" from the tray menu (sets AutoProfile=1 in FAM.INI)
+and add a [Profiles] section to FAM.INI mapping window-title substrings
+to a bank and optional MIDI volume (0..100), e.g.:
+  [Profiles]
+  DOOM=SC55.SF2
+  DESCENT=YAMAHA.SF2,85
+Profiles are reloaded when FAM is activated or the tray menu opens,
+longest matching key wins, switching only occurs while idle, and manual
+bank selection overrides auto-switch until that window closes.
+
 Start with Windows writes only HKCU\Software\Microsoft\Windows\
 CurrentVersion\Run\FerricAudioManager = "<exe>" /tray and refuses to
 overwrite an unrecognized value.
