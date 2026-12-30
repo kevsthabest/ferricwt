@@ -281,10 +281,10 @@ static void refresh(void) {
   settext(status,buf);
   if (live) {
     unsigned total=0;
-    for (u32 mask=p.regStart>>16;mask;mask>>=1) total+=mask&1;
-    wsprintfA(buf,"Synth voices   %u / 16      Wave channel   %s",total,
-              (p.regStart&1)?"active":"idle");
-  } else lstrcpyA(buf,"Synth voices   -- / 16");
+    for (u32 mask=p.regStart&g_voiceMask;mask;mask>>=1) total+=mask&1;
+    wsprintfA(buf,"Synth voices   %u / %u      Wave channel   %s",total,
+              g_voiceCount,(p.regStart&1)?"active":"idle");
+  } else wsprintfA(buf,"Synth voices   -- / %u",g_voiceCount);
   settext(meter,buf);
   wsprintfA(buf,"MIDI events    Windows  %u      DOS  %u",r.windows,r.dos);
   settext(counts,buf);

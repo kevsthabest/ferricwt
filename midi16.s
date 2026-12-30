@@ -327,6 +327,6 @@ cap:
  .word 0xffff,1,0x0100
 name: .asciz "FerricWT ALi M5451"
  .fill 32-(.-name),1,0
- .word 2,16,16,0xffff
+ .word 2,30,30,0xffff
  .long 1
 capend:

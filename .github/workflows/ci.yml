@@ -26,6 +26,8 @@ jobs:
           ./sf2_test
           gcc -O2 -Wall -Wextra -Wno-unused-function -fsanitize=address,undefined player_test.c -o player_test
           ./player_test
+          gcc -O2 -Wall -Wextra -Wno-unused-function -fsanitize=address,undefined voice_test.c -o voice_test
+          ./voice_test
 
       - name: Build Win98 binaries (FERRICWT.VXD, ALIPROBE.EXE, ALISF2.EXE, FERRICPLAY.EXE)
         run: bash build.sh

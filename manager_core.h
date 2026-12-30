@@ -52,7 +52,7 @@ static int vol_clamp(int pct) {
 }
 static u32 vol_to_atten(int pct) {
   pct=vol_clamp(pct);
-  return pct ? (u32)(100-pct) : 255u;
+  return pct ? (u32)((100-pct)*2) : 255u;
 }
 static int winmm_to_pct(u32 vol) {
   u32 avg=((vol&0xffffu)+(vol>>16))>>1;

@@ -11,12 +11,14 @@ typedef signed short i16;
 typedef signed int i32;
 
 #define FERRICWT_MAGIC            0x54574646u /* "FFWT" */
-#define FERRICWT_VER              0x00020000u
+#define FERRICWT_VER              0x00030000u
 
-#define FERRICWT_VOICE_MIN        16u
-#define FERRICWT_VOICE_MAX        31u
-#define FERRICWT_VOICE_COUNT      16u
-#define FERRICWT_UPPER_MASK       0xFFFF0000u
+/* Census-verified safe range: excludes ch 0 (stock playback) and ch 31 (capture). */
+#define FERRICWT_VOICE_MIN        1u
+#define FERRICWT_VOICE_MAX        30u
+#define FERRICWT_VOICE_COUNT      30u
+#define FERRICWT_VOICE_MASK       0x7FFFFFFEu
+#define FERRICWT_UPPER_MASK       FERRICWT_VOICE_MASK
 
 #define FERRICWT_MAX_SLABS        32u
 #define FERRICWT_MAX_SLAB_BYTES   (4u * 1024u * 1024u)

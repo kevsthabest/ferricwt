@@ -189,10 +189,103 @@ static void test_real_sf2(const char *path) {
   printf("PASS: real SF2 '%s'\n", path);
 }
 
+static void wr16le(u8 *p, i16 v) {
+  p[0] = (u8)(v & 0xFF);
+  p[1] = (u8)((v >> 8) & 0xFF);
+}
+
+static void test_loop_smoothing(void) {
+  /* 1. Truncated >65535-sample loop (HOLD1.MID regression, Case A) uploaded
+   *    in 16384-sample chunks (32 KiB) so the crossfade crosses a boundary. */
+  const u32 len = 90000u, ls = 4000u, le = 85000u;
+  const u32 effE = ls + SF2_MAX_LOOP_SAMPLES;
+  u8 *src = (u8 *)malloc(len * 2u);
+  u8 *dst = (u8 *)malloc(len * 2u);
+  assert(src && dst);
+  for (u32 i = 0; i < len; i++) {
+    /* Smooth ramp from +4000 around ls up to +18700 around effE - 1 */
+    i32 v = 4000 + (i32)(((long long)i - (long long)ls) * 14700 / (long long)SF2_MAX_LOOP_SAMPLES);
+    if (v > 30000) v = 30000;
+    if (v < -30000) v = -30000;
+    wr16le(src + i * 2u, (i16)v);
+  }
+  /* Raw unsmoothed wrap has a ~14700 single-sample cliff */
+  i32 rawStep = (i32)sf2_rds16(src + (effE - 1u) * 2u) - (i32)sf2_rds16(src + ls * 2u);
+  if (rawStep < 0) rawStep = -rawStep;
+  assert(rawStep > 14000);
+
+  for (u32 off = 0; off < len; off += 16384u) {
+    u32 n = (len - off > 16384u) ? 16384u : (len - off);
+    memcpy(dst + off * 2u, src + off * 2u, n * 2u);
+    sf2_smooth_loop_chunk(dst + off * 2u, off, n, src, len, ls, le);
+  }
+  i32 wrapStep = (i32)sf2_rds16(dst + (effE - 1u) * 2u) - (i32)sf2_rds16(dst + ls * 2u);
+  if (wrapStep < 0) wrapStep = -wrapStep;
+  assert(wrapStep < 100);
+  for (u32 i = effE - SF2_XFADE_MAX; i < effE; i++) {
+    i32 d = (i32)sf2_rds16(dst + i * 2u) - (i32)sf2_rds16(dst + (i - 1u) * 2u);
+    if (d < 0) d = -d;
+    assert(d < 100);
+  }
+  free(src);
+  free(dst);
+
+  /* 2. Case B: relLoopS < 32, post-effLoopE room available */
+  const u32 lenB = 70000u, lsB = 10u, leB = 69000u;
+  const u32 effEB = lsB + SF2_MAX_LOOP_SAMPLES;
+  src = (u8 *)malloc(lenB * 2u);
+  dst = (u8 *)malloc(lenB * 2u);
+  assert(src && dst);
+  for (u32 i = 0; i < lenB; i++) {
+    i32 v = (i32)((long long)i * 15000 / (long long)lenB);
+    wr16le(src + i * 2u, (i16)v);
+  }
+  memcpy(dst, src, lenB * 2u);
+  sf2_smooth_loop_chunk(dst, 0u, lenB, src, lenB, lsB, leB);
+  i32 stepB = (i32)sf2_rds16(dst + (effEB - 1u) * 2u) - (i32)sf2_rds16(dst + lsB * 2u);
+  if (stepB < 0) stepB = -stepB;
+  assert(stepB < 100);
+  free(src);
+  free(dst);
+
+  /* 3. Case C: fallback ramp when loop spans 0..len */
+  const u32 lenC = 4096u;
+  src = (u8 *)malloc(lenC * 2u);
+  dst = (u8 *)malloc(lenC * 2u);
+  assert(src && dst);
+  for (u32 i = 0; i < lenC; i++) {
+    i32 v = -16000 + (i32)((long long)i * 32000 / (long long)(lenC - 1u));
+    wr16le(src + i * 2u, (i16)v);
+  }
+  memcpy(dst, src, lenC * 2u);
+  sf2_smooth_loop_chunk(dst, 0u, lenC, src, lenC, 0u, lenC);
+  i32 stepC = (i32)sf2_rds16(dst + (lenC - 1u) * 2u) - (i32)sf2_rds16(dst);
+  if (stepC < 0) stepC = -stepC;
+  assert(stepC < 150);
+  free(src);
+  free(dst);
+
+  /* 4. No-op on already-clean short loop (seamDiff <= SF2_SEAM_THRESH) */
+  const u32 lenD = 4096u;
+  src = (u8 *)malloc(lenD * 2u);
+  dst = (u8 *)malloc(lenD * 2u);
+  assert(src && dst);
+  for (u32 i = 0; i < lenD; i++)
+    wr16le(src + i * 2u, (i16)((i & 1u) ? 50 : -50));
+  memcpy(dst, src, lenD * 2u);
+  sf2_smooth_loop_chunk(dst, 0u, lenD, src, lenD, 512u, 3500u);
+  assert(memcmp(dst, src, lenD * 2u) == 0);
+  free(src);
+  free(dst);
+
+  printf("PASS: loop-seam smoothing (Cases A/B/C + clean no-op)\n");
+}
+
 int main(int argc, char **argv) {
   test_delta_math();
   test_bank_and_drums();
   test_smf_parser();
+  test_loop_smoothing();
   if (argc > 1)
     test_real_sf2(argv[1]);
   return 0;
