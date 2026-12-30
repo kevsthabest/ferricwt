@@ -28,7 +28,9 @@ int main(void) {
   p.count=FM_LIMIT+1;
   assert(!consume(&r,&p,play) && calls==3);
   assert(vol_clamp(-5)==0 && vol_clamp(0)==0 && vol_clamp(50)==50 && vol_clamp(150)==100);
-  assert(vol_to_atten(0)==255u && vol_to_atten(1)==99u && vol_to_atten(100)==0u);
+  assert(vol_to_atten(0)==255u && vol_to_atten(1)==198u && vol_to_atten(10)==180u &&
+         vol_to_atten(30)==140u && vol_to_atten(50)==100u && vol_to_atten(100)==0u);
+  for (int v=1;v<100;++v) assert(vol_to_atten(v)>vol_to_atten(v+1));
   assert(pct_to_winmm(0)==0u && pct_to_winmm(100)==0xffffffffu);
   assert(winmm_to_pct(0u)==0 && winmm_to_pct(0xffffffffu)==100);
   assert(winmm_to_pct(0x80008000u)==50 && winmm_to_pct(0xffff0000u)==50);

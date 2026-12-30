@@ -58,4 +58,26 @@ static u32 voice_select_slot(const HwVoice *v, u32 count, u8 ch, u8 note) {
   return best;
 }
 
+static u32 voice_active_count(const HwVoice *v, u32 count) {
+  u32 n = 0;
+  for (u32 i = 0; i < count; i++) {
+    if (v[i].active) n++;
+  }
+  return n;
+}
+
+/* Polyphony headroom attenuation in 0.25 dB M5451 VOL steps:
+ * round(40 * log10(N)) = 10 * log10(N) dB, keeping total RMS constant as
+ * active voices scale from 1 (0 dB) up to 30 (+59 steps = -14.75 dB). */
+static u8 voice_poly_headroom(u32 activeCount) {
+  static const u8 tbl[31] = {
+     0,  0, 12, 19, 24, 28, 31, 34, 36, 38,
+    40, 42, 43, 45, 46, 47, 48, 49, 50, 51,
+    52, 53, 54, 54, 55, 56, 57, 57, 58, 58,
+    59
+  };
+  if (activeCount > 30u) activeCount = 30u;
+  return tbl[activeCount];
+}
+
 #endif /* VOICE_ALLOC_H */

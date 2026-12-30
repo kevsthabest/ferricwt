@@ -52,6 +52,17 @@ int main(void) {
   v[25].curAtten = 110;
   assert(voice_select_slot(v, FERRICWT_VOICE_COUNT, 1, 75) == 25u);
 
-  printf("PASS: voice_alloc (30 voices 1..30, quietest/sustained-first stealing)\n");
+  /* 5. Polyphony headroom table: 0 dB solo, monotonic to -14.75 dB at 30 voices */
+  assert(voice_active_count(v, FERRICWT_VOICE_COUNT) == 30u);
+  v[0].active = 0;
+  assert(voice_active_count(v, FERRICWT_VOICE_COUNT) == 29u);
+  assert(voice_poly_headroom(0) == 0u && voice_poly_headroom(1) == 0u);
+  assert(voice_poly_headroom(2) == 12u && voice_poly_headroom(4) == 24u);
+  assert(voice_poly_headroom(16) == 48u && voice_poly_headroom(28) == 58u);
+  assert(voice_poly_headroom(30) == 59u && voice_poly_headroom(99) == 59u);
+  for (u32 n = 1; n < 30u; n++)
+    assert(voice_poly_headroom(n + 1u) >= voice_poly_headroom(n));
+
+  printf("PASS: voice_alloc (30 voices 1..30, stealing + polyphony headroom)\n");
   return 0;
 }
