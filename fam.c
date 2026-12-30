@@ -146,7 +146,10 @@ static DWORD WINAPI pump(void *unused) {
       }
     }
     int again=poll_dos();
-    int delay=mpu==INVALID_HANDLE_VALUE?15:(router.mode==DOS_MIDI?1:5);
+    if (router.mode==WINDOWS_MIDI || router.mode==DOS_MIDI)
+      synth_tick_ramps(&synth,now_ms());
+    int ramping=synth_has_active_ramps(&synth);
+    int delay=ramping?1:(mpu==INVALID_HANDLE_VALUE?15:(router.mode==DOS_MIDI?1:5));
     LeaveCriticalSection(&lock);
     Sleep(again?0:delay);
   }
@@ -664,6 +667,8 @@ void __stdcall start(void) {
   lstrcpyA(icon.szTip,title);
   restartShell=RegisterWindowMessageA("TaskbarCreated");
   tray();
+  g_timeGetTime=timeGetTime;
+  synth_enable_ramps(GetPrivateProfileIntA("Manager","SoftRamps",1,ini)!=0);
   DWORD tid=0;
   worker=CreateThread(NULL,0,pump,NULL,0,&tid);
   if (!worker || !SetTimer(win,1,150,NULL)) {
