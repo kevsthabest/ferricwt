@@ -4,6 +4,7 @@
 #define VOICE_ALLOC_H
 
 #include "ferricwt_proto.h"
+#include "ramp_core.h"
 
 typedef struct {
   u8  active;
@@ -13,6 +14,12 @@ typedef struct {
   u8  vel;
   u8  extraAtten;
   u8  curAtten;     /* current effective attenuation: 0=loudest, 255=quietest */
+  u8  targetAtten;  /* steady-state attenuation target (polyphony + master) */
+  u8  rampState;    /* RAMP_NONE / RAMP_ATTACK / RAMP_RELEASE / RAMP_STEAL */
+  u8  rampFromAtten;
+  u8  rampDurMs;
+  u8  isDrum;
+  u32 rampStartMs;
   i16 zonePan;
   u32 sampleRate;
   u8  rootKey;
@@ -21,13 +28,15 @@ typedef struct {
 } HwVoice;
 
 /* Pick a hardware voice slot in [0..count-1]:
- *   1. Re-trigger exact (ch, note) if already active.
+ *   1. Re-trigger exact (ch, note) if already active (and not already fading to steal).
  *   2. First inactive slot.
- *   3. Sustained/releasing voice: quietest (highest curAtten), tie-break oldest.
- *   4. Active voice: quietest (highest curAtten), tie-break oldest. */
+ *   3. Sustained/releasing voice (not in RAMP_STEAL): quietest, tie-break oldest.
+ *   4. Active voice (not in RAMP_STEAL): quietest, tie-break oldest.
+ *   5. Fallback if all slots are in RAMP_STEAL: quietest, tie-break oldest. */
 static u32 voice_select_slot(const HwVoice *v, u32 count, u8 ch, u8 note) {
   for (u32 i = 0; i < count; i++) {
-    if (v[i].active && v[i].ch == ch && v[i].note == note)
+    if (v[i].active && v[i].rampState != RAMP_STEAL &&
+        v[i].ch == ch && v[i].note == note)
       return i;
   }
   for (u32 i = 0; i < count; i++) {
@@ -37,7 +46,7 @@ static u32 voice_select_slot(const HwVoice *v, u32 count, u8 ch, u8 note) {
 
   u32 bestSust = count;
   for (u32 i = 0; i < count; i++) {
-    if (!v[i].sustained)
+    if (!v[i].sustained || v[i].rampState == RAMP_STEAL)
       continue;
     if (bestSust == count ||
         v[i].curAtten > v[bestSust].curAtten ||
@@ -48,7 +57,20 @@ static u32 voice_select_slot(const HwVoice *v, u32 count, u8 ch, u8 note) {
   if (bestSust < count)
     return bestSust;
 
-  u32 best = 0;
+  u32 best = count;
+  for (u32 i = 0; i < count; i++) {
+    if (v[i].rampState == RAMP_STEAL)
+      continue;
+    if (best == count ||
+        v[i].curAtten > v[best].curAtten ||
+        (v[i].curAtten == v[best].curAtten && v[i].age < v[best].age)) {
+      best = i;
+    }
+  }
+  if (best < count)
+    return best;
+
+  best = 0;
   for (u32 i = 1; i < count; i++) {
     if (v[i].curAtten > v[best].curAtten ||
         (v[i].curAtten == v[best].curAtten && v[i].age < v[best].age)) {

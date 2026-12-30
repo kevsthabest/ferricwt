@@ -374,6 +374,24 @@ static int upload_sf2_samples(const u8 *sf2Buf, Sf2Bank *bank, int filterOnly) {
 #include "voice_alloc.h"
 
 typedef struct {
+  u8  valid;
+  u8  ch;
+  u8  note;
+  u8  vel;
+  u8  extraAtten;
+  u8  isDrum;
+  u8  looping;
+  u8  rootKey;
+  i16 zonePan;
+  i16 tuneCents;
+  u32 sampleRate;
+  u32 lbaPhys;
+  u16 cso;
+  u16 eso;
+  u16 delta;
+} PendingVoice;
+
+typedef struct {
   u8  prog[16];
   u8  bankMsb[16];
   u8  bankLsb[16];
@@ -387,6 +405,7 @@ typedef struct {
   u16 rpn[16];
   i16 bend[16];
   HwVoice v[FERRICWT_VOICE_COUNT];
+  PendingVoice pending[FERRICWT_VOICE_COUNT];
   u32 ageSeq;
   u32 notesPlayed;
 } SynthState;
@@ -396,6 +415,7 @@ static u16 synth_bend_range_cents(const SynthState *st, u8 ch) {
 }
 
 static volatile LONG master_atten;
+static int g_rampsEnabled;
 
 static u8 calc_atten(u8 vel, u8 chVol, u8 chExpr, u8 extraAtten, u8 polyAtten) {
   /* Scale 0..127 -> 0..127 effective velocity */
@@ -432,6 +452,30 @@ static void synth_init(SynthState *st) {
   st->ageSeq = 1u;
 }
 
+static void synth_enable_ramps(int enabled) {
+  g_rampsEnabled = enabled ? 1 : 0;
+}
+
+static int synth_has_active_ramps(const SynthState *st) {
+  for (u32 i = 0; i < g_voiceCount; i++) {
+    if (st->v[i].active && st->v[i].rampState != RAMP_NONE)
+      return 1;
+  }
+  return 0;
+}
+
+static void synth_write_vol_pan(const SynthState *st, u32 slot, u8 atten) {
+  const HwVoice *hv = &st->v[slot];
+  FerricWtVoiceUpdate u;
+  u.voice = g_voiceMin + slot;
+  u.flags = FERRICWT_UPD_VOL_PAN;
+  u.delta = 0;
+  u.volAtten = atten;
+  u.pan = calc_pan(st->pan[hv->ch], hv->zonePan);
+  DWORD ret = 0;
+  DeviceIoControl(g_vxd, IOCTL_FERRICWT_VOICE_UPDATE, &u, sizeof(u), NULL, 0, &ret, NULL);
+}
+
 static void synth_update_poly_headroom(SynthState *st, u32 skipSlot) {
   u8 polyAtten = voice_poly_headroom(voice_active_count(st->v, g_voiceCount));
   for (u32 i = 0; i < g_voiceCount; i++) {
@@ -439,20 +483,16 @@ static void synth_update_poly_headroom(SynthState *st, u32 skipSlot) {
     HwVoice *hv = &st->v[i];
     if (!hv->active) continue;
     u8 want = calc_atten(hv->vel, st->vol[hv->ch], st->expr[hv->ch], hv->extraAtten, polyAtten);
+    hv->targetAtten = want;
+    if (hv->rampState != RAMP_NONE) continue;
     if (want == hv->curAtten) continue;
-    FerricWtVoiceUpdate u;
-    u.voice = g_voiceMin + i;
-    u.flags = FERRICWT_UPD_VOL_PAN;
-    u.delta = 0;
-    u.volAtten = want;
     hv->curAtten = want;
-    u.pan = calc_pan(st->pan[hv->ch], hv->zonePan);
-    DWORD ret = 0;
-    DeviceIoControl(g_vxd, IOCTL_FERRICWT_VOICE_UPDATE, &u, sizeof(u), NULL, 0, &ret, NULL);
+    synth_write_vol_pan(st, i, want);
   }
 }
 
-static void synth_voice_stop(SynthState *st, u32 slot) {
+static void synth_voice_hard_stop(SynthState *st, u32 slot, int updateHeadroom) {
+  st->pending[slot].valid = 0;
   if (!st->v[slot].active)
     return;
   FerricWtVoiceOff off;
@@ -461,12 +501,41 @@ static void synth_voice_stop(SynthState *st, u32 slot) {
   DeviceIoControl(g_vxd, IOCTL_FERRICWT_VOICE_OFF, &off, sizeof(off), NULL, 0, &ret, NULL);
   st->v[slot].active = 0;
   st->v[slot].sustained = 0;
-  synth_update_poly_headroom(st, g_voiceCount);
+  st->v[slot].rampState = RAMP_NONE;
+  if (updateHeadroom)
+    synth_update_poly_headroom(st, g_voiceCount);
+}
+
+static void synth_voice_stop(SynthState *st, u32 slot) {
+  HwVoice *hv = &st->v[slot];
+  if (!hv->active)
+    return;
+  if (!g_rampsEnabled || hv->curAtten >= RAMP_SILENT_THRESH) {
+    synth_voice_hard_stop(st, slot, 1);
+    return;
+  }
+  if (hv->rampState == RAMP_RELEASE)
+    return;
+  st->pending[slot].valid = 0;
+  hv->sustained = 1;
+  hv->rampState = RAMP_RELEASE;
+  hv->rampFromAtten = hv->curAtten;
+  hv->rampStartMs = now_ms();
+  hv->rampDurMs = ramp_release_ms(hv->isDrum);
 }
 
 static void synth_note_off(SynthState *st, u8 ch, u8 note) {
   for (u32 i = 0; i < g_voiceCount; i++) {
-    if (st->v[i].active && st->v[i].ch == ch && st->v[i].note == note) {
+    if (st->pending[i].valid && st->pending[i].ch == ch && st->pending[i].note == note) {
+      if (!st->sustain[ch]) {
+        st->pending[i].valid = 0;
+        if (st->v[i].active && st->v[i].rampState == RAMP_STEAL)
+          st->v[i].rampState = RAMP_RELEASE;
+      }
+    }
+    if (st->v[i].active && st->v[i].rampState != RAMP_RELEASE &&
+        st->v[i].rampState != RAMP_STEAL &&
+        st->v[i].ch == ch && st->v[i].note == note) {
       if (st->sustain[ch]) {
         st->v[i].sustained = 1;
       } else {
@@ -474,6 +543,106 @@ static void synth_note_off(SynthState *st, u8 ch, u8 note) {
       }
     }
   }
+}
+
+static void synth_commit_voice(SynthState *st, u32 slot, const PendingVoice *pv, u32 nowMs) {
+  HwVoice *hv = &st->v[slot];
+  hv->active = 1;
+  hv->sustained = 0;
+  hv->ch = pv->ch;
+  hv->note = pv->note;
+  hv->vel = pv->vel;
+  hv->extraAtten = pv->extraAtten;
+  hv->isDrum = pv->isDrum;
+  hv->zonePan = pv->zonePan;
+  hv->sampleRate = pv->sampleRate;
+  hv->rootKey = pv->rootKey;
+  hv->tuneCents = pv->tuneCents;
+  hv->age = st->ageSeq++;
+  st->notesPlayed++;
+
+  u8 polyAtten = voice_poly_headroom(voice_active_count(st->v, g_voiceCount));
+  u8 targetAtten = calc_atten(pv->vel, st->vol[pv->ch], st->expr[pv->ch],
+                              pv->extraAtten, polyAtten);
+  hv->targetAtten = targetAtten;
+
+  u8 atkMs = g_rampsEnabled ? ramp_attack_ms(pv->isDrum, pv->looping) : 0u;
+  u8 initAtten = targetAtten;
+  if (atkMs > 0u && targetAtten < RAMP_MUTE_ATTEN) {
+    initAtten = (u8)RAMP_MUTE_ATTEN;
+    hv->rampState = RAMP_ATTACK;
+    hv->rampFromAtten = (u8)RAMP_MUTE_ATTEN;
+    hv->rampStartMs = nowMs;
+    hv->rampDurMs = atkMs;
+  } else {
+    hv->rampState = RAMP_NONE;
+  }
+  hv->curAtten = initAtten;
+
+  /* Apply updated polyphony headroom to existing voices before starting the new one. */
+  synth_update_poly_headroom(st, slot);
+
+  FerricWtVoiceOn on;
+  on.voice = g_voiceMin + slot;
+  on.lbaPhys = pv->lbaPhys;
+  on.cso = pv->cso;
+  on.eso = pv->eso;
+  on.delta = pv->delta;
+  on.volAtten = initAtten;
+  on.pan = calc_pan(st->pan[pv->ch], pv->zonePan);
+  on.looping = pv->looping;
+  DWORD ret = 0;
+  DeviceIoControl(g_vxd, IOCTL_FERRICWT_VOICE_ON, &on, sizeof(on), NULL, 0, &ret, NULL);
+}
+
+static void synth_tick_ramps(SynthState *st, u32 nowMs) {
+  int needHeadroom = 0;
+  for (u32 i = 0; i < g_voiceCount; i++) {
+    HwVoice *hv = &st->v[i];
+    if (!hv->active || hv->rampState == RAMP_NONE)
+      continue;
+    int done = 0;
+    if (hv->rampState == RAMP_ATTACK) {
+      u8 atten = ramp_eval(RAMP_ATTACK, hv->rampFromAtten, hv->targetAtten,
+                           hv->rampStartMs, hv->rampDurMs, nowMs, &done);
+      if (atten != hv->curAtten) {
+        hv->curAtten = atten;
+        synth_write_vol_pan(st, i, atten);
+      }
+      if (done)
+        hv->rampState = RAMP_NONE;
+    } else if (hv->rampState == RAMP_RELEASE) {
+      u8 atten = ramp_eval(RAMP_RELEASE, hv->rampFromAtten, (u8)RAMP_MUTE_ATTEN,
+                           hv->rampStartMs, hv->rampDurMs, nowMs, &done);
+      if (atten != hv->curAtten) {
+        hv->curAtten = atten;
+        synth_write_vol_pan(st, i, atten);
+      }
+      if (done) {
+        synth_voice_hard_stop(st, i, 0);
+        needHeadroom = 1;
+      }
+    } else if (hv->rampState == RAMP_STEAL) {
+      u8 atten = ramp_eval(RAMP_STEAL, hv->rampFromAtten, (u8)RAMP_MUTE_ATTEN,
+                           hv->rampStartMs, hv->rampDurMs, nowMs, &done);
+      if (atten != hv->curAtten) {
+        hv->curAtten = atten;
+        synth_write_vol_pan(st, i, atten);
+      }
+      if (done) {
+        if (st->pending[i].valid) {
+          PendingVoice pv = st->pending[i];
+          st->pending[i].valid = 0;
+          synth_commit_voice(st, i, &pv, nowMs);
+        } else {
+          synth_voice_hard_stop(st, i, 0);
+          needHeadroom = 1;
+        }
+      }
+    }
+  }
+  if (needHeadroom)
+    synth_update_poly_headroom(st, g_voiceCount);
 }
 
 static void synth_note_on(SynthState *st, const Sf2Bank *bank,
@@ -492,39 +661,41 @@ static void synth_note_on(SynthState *st, const Sf2Bank *bank,
                                synth_bend_range_cents(st, ch), &vp))
     return;
 
-  u32 slot = voice_select_slot(st->v, g_voiceCount, ch, note);
   const Sf2Sample *s = &bank->samples[z->sampleId];
+  PendingVoice pv;
+  pv.valid = 1;
+  pv.ch = ch;
+  pv.note = note;
+  pv.vel = vel;
+  pv.extraAtten = vp.extraAtten;
+  pv.isDrum = (u8)(isDrum ? 1u : 0u);
+  pv.looping = vp.looping;
+  pv.rootKey = z->rootKey;
+  pv.zonePan = vp.panTenths;
+  pv.tuneCents = z->tuneCents;
+  pv.sampleRate = s->sampleRate;
+  pv.lbaPhys = vp.lbaPhys;
+  pv.cso = vp.cso;
+  pv.eso = vp.eso;
+  pv.delta = vp.delta;
+
+  u32 slot = voice_select_slot(st->v, g_voiceCount, ch, note);
   HwVoice *hv = &st->v[slot];
-  hv->active = 1;
-  hv->sustained = 0;
-  hv->ch = ch;
-  hv->note = note;
-  hv->vel = vel;
-  hv->extraAtten = vp.extraAtten;
-  u8 polyAtten = voice_poly_headroom(voice_active_count(st->v, g_voiceCount));
-  u8 volAtten = calc_atten(vel, st->vol[ch], st->expr[ch], vp.extraAtten, polyAtten);
-  hv->curAtten = volAtten;
-  hv->zonePan = vp.panTenths;
-  hv->sampleRate = s->sampleRate;
-  hv->rootKey = z->rootKey;
-  hv->tuneCents = z->tuneCents;
-  hv->age = st->ageSeq++;
-  st->notesPlayed++;
+  u32 nowMs = now_ms();
+  if (g_rampsEnabled && hv->active && hv->curAtten < RAMP_SILENT_THRESH) {
+    st->pending[slot] = pv;
+    if (hv->rampState != RAMP_STEAL) {
+      hv->sustained = 1;
+      hv->rampState = RAMP_STEAL;
+      hv->rampFromAtten = hv->curAtten;
+      hv->rampStartMs = nowMs;
+      hv->rampDurMs = (u8)RAMP_STEAL_MS;
+    }
+    return;
+  }
 
-  /* Apply updated polyphony headroom to existing voices before starting the new one. */
-  synth_update_poly_headroom(st, slot);
-
-  FerricWtVoiceOn on;
-  on.voice = g_voiceMin + slot;
-  on.lbaPhys = vp.lbaPhys;
-  on.cso = vp.cso;
-  on.eso = vp.eso;
-  on.delta = vp.delta;
-  on.volAtten = volAtten;
-  on.pan = calc_pan(st->pan[ch], vp.panTenths);
-  on.looping = vp.looping;
-  DWORD ret = 0;
-  DeviceIoControl(g_vxd, IOCTL_FERRICWT_VOICE_ON, &on, sizeof(on), NULL, 0, &ret, NULL);
+  st->pending[slot].valid = 0;
+  synth_commit_voice(st, slot, &pv, nowMs);
 }
 
 static void synth_update_ch_vol_pan(SynthState *st, u8 ch) {
@@ -533,15 +704,12 @@ static void synth_update_ch_vol_pan(SynthState *st, u8 ch) {
     HwVoice *hv = &st->v[i];
     if (!hv->active || hv->ch != ch)
       continue;
-    FerricWtVoiceUpdate u;
-    u.voice = g_voiceMin + i;
-    u.flags = FERRICWT_UPD_VOL_PAN;
-    u.delta = 0;
-    u.volAtten = calc_atten(hv->vel, st->vol[ch], st->expr[ch], hv->extraAtten, polyAtten);
-    hv->curAtten = u.volAtten;
-    u.pan = calc_pan(st->pan[ch], hv->zonePan);
-    DWORD ret = 0;
-    DeviceIoControl(g_vxd, IOCTL_FERRICWT_VOICE_UPDATE, &u, sizeof(u), NULL, 0, &ret, NULL);
+    u8 want = calc_atten(hv->vel, st->vol[ch], st->expr[ch], hv->extraAtten, polyAtten);
+    hv->targetAtten = want;
+    if (hv->rampState == RAMP_NONE) {
+      hv->curAtten = want;
+      synth_write_vol_pan(st, i, want);
+    }
   }
 }
 
