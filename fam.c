@@ -6,6 +6,7 @@
 #include <mmsystem.h>
 #include <commctrl.h>
 #include "manager_core.h"
+#include "profile_core.h"
 
 enum { BANK=101, VOL, AUTO, RELEASE, EXIT_APP, HIDE_APP, TRAY=WM_APP+1 };
 static HWND win, banks, status, meter, counts, more, volBar, volText, autostart, release;
@@ -24,6 +25,10 @@ static SynthState synth;
 static int saveBank, saveVol, volDirty, volPct=100, failed, shutting;
 static DWORD bridgeError;
 static const char *bridge="Waiting for bank";
+static ProfileTable profiles;
+static int autoProfile;
+static HWND profMatchedWin;
+static char activeProfile[PROFILE_KEY_MAX];
 
 #define FM_DYNAMIC
 #include "fm_host.h"
@@ -247,6 +252,58 @@ static void write_volume_ini(int pct) {
   wsprintfA(buf,"%d",vol_clamp(pct));
   WritePrivateProfileStringA("Manager","Volume",buf,ini);
 }
+static void load_profiles(void) {
+  static char secBuf[2048];
+  fwt_zero(secBuf,sizeof secBuf);
+  GetPrivateProfileSectionA("Profiles",secBuf,sizeof secBuf-2,ini);
+  profile_parse_section(&profiles,secBuf);
+}
+static HWND profBestHwnd;
+static const ProfileEntry *profBestEntry;
+static u32 profBestLen;
+static BOOL CALLBACK prof_enum_cb(HWND hwnd,LPARAM unused) {
+  (void)unused;
+  if (hwnd==win || !IsWindowVisible(hwnd)) return TRUE;
+  char wt[160];
+  if (!GetWindowTextA(hwnd,wt,sizeof wt)) return TRUE;
+  const ProfileEntry *m=profile_match_title(&profiles,wt);
+  if (m) {
+    u32 kl=prof_len(m->key);
+    if (kl>profBestLen) {
+      profBestLen=kl;
+      profBestHwnd=hwnd;
+      profBestEntry=m;
+    }
+  }
+  return TRUE;
+}
+static void check_profiles(enum Mode mode) {
+  if (!autoProfile || !profiles.count || mode!=IDLE) return;
+  profBestHwnd=NULL;
+  profBestEntry=NULL;
+  profBestLen=0;
+  EnumWindows(prof_enum_cb,0);
+  if (!profBestHwnd || !profBestEntry) {
+    profMatchedWin=NULL;
+    activeProfile[0]=0;
+    return;
+  }
+  if (profBestHwnd==profMatchedWin) return;
+  profMatchedWin=profBestHwnd;
+  lstrcpyA(activeProfile,profBestEntry->key);
+  int idx=SendMessageA(banks,CB_FINDSTRINGEXACT,-1,(LPARAM)profBestEntry->bank);
+  int cur=SendMessageA(banks,CB_GETCURSEL,0,0);
+  if (idx>=0 && idx!=cur) {
+    SendMessageA(banks,CB_SETCURSEL,idx,0);
+    choose();
+  }
+  if (profBestEntry->vol>=0 && profBestEntry->vol!=volPct) {
+    EnterCriticalSection(&lock);
+    apply_volume_locked(profBestEntry->vol,0);
+    LeaveCriticalSection(&lock);
+    show_volume(profBestEntry->vol);
+  }
+}
 static void refresh(void) {
   fmDisplay();
   char buf[192],name[MAX_PATH];
@@ -269,6 +326,7 @@ static void refresh(void) {
   if (save && !WritePrivateProfileStringA("Manager","Bank",name,ini))
     MessageBoxA(win,"Could not save the SoundFont selection beside the EXE.",title,MB_OK);
   if (saveV) write_volume_ini(vp);
+  check_profiles(r.mode);
   EnableWindow(banks,available(&r));
   settext(release,r.mode==EMPTY?"&Retry bank":"&Reset MIDI");
   EnableWindow(release,r.mode==DOS_MIDI || r.mode==IDLE || r.mode==EMPTY);
@@ -277,6 +335,7 @@ static void refresh(void) {
   else if (r.mode==WINDOWS_MIDI) lstrcpyA(buf,"Windows MIDI connected");
   else if (r.mode==DOS_MIDI) lstrcpyA(buf,"DOS MIDI connected");
   else if (err) wsprintfA(buf,"%s (%lu)",msg,err);
+  else if (activeProfile[0]) wsprintfA(buf,"%s [%s]",msg,activeProfile);
   else lstrcpyA(buf,msg);
   settext(status,buf);
   if (live) {
@@ -326,6 +385,9 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
   switch(msg) {
     case 0x470: case 0x477: case 0x479: case 0x47a: case 0x47b:
       return shutting?0:midi(msg,w,l);
+    case WM_ACTIVATE:
+      if (!shutting && LOWORD(w)!=WA_INACTIVE) load_profiles();
+      break;
     case WM_TIMER: if (!shutting) refresh(); return 0;
     case WM_HSCROLL:
       if (!shutting && (HWND)l==volBar) {
@@ -340,10 +402,26 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
     case TRAY:
       if (l==WM_LBUTTONUP) restore();
       if (l==WM_RBUTTONUP) {
+        load_profiles();
         POINT p;
         GetCursorPos(&p);
         HMENU menu=CreatePopupMenu();
         AppendMenuA(menu,MF_STRING,200,"Open Ferric Audio Manager");
+        HMENU bankMenu=CreatePopupMenu();
+        int bcnt=SendMessageA(banks,CB_GETCOUNT,0,0);
+        int bcur=SendMessageA(banks,CB_GETCURSEL,0,0);
+        int ben=IsWindowEnabled(banks);
+        if (bcnt>32) bcnt=32;
+        for (int i=0;i<bcnt;i++) {
+          char bn[MAX_PATH];
+          SendMessageA(banks,CB_GETLBTEXT,i,(LPARAM)bn);
+          UINT fl=MF_STRING|(ben?0:MF_GRAYED)|(i==bcur?MF_CHECKED:0);
+          AppendMenuA(bankMenu,fl,300+i,bn);
+        }
+        if (bcnt<=0) AppendMenuA(bankMenu,MF_STRING|MF_GRAYED,0,"(no banks)");
+        AppendMenuA(menu,MF_POPUP,(UINT_PTR)bankMenu,"SoundFont");
+        AppendMenuA(menu,MF_STRING|(autoProfile?MF_CHECKED:0),205,"Auto-switch by game");
+        AppendMenuA(menu,MF_SEPARATOR,0,NULL);
         AppendMenuA(menu,MF_STRING|(IsWindowEnabled(release)?0:MF_GRAYED),RELEASE,"Reset MIDI");
         AppendMenuA(menu,MF_STRING|(fmDllReady?0:MF_GRAYED),204,"Reset FM");
         AppendMenuA(menu,MF_SEPARATOR,0,NULL);
@@ -353,7 +431,15 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
         DestroyMenu(menu);
         PostMessageA(h,WM_NULL,0,0);
         if (cmd==200) restore();
-        else if (cmd==RELEASE || cmd==204 || cmd==EXIT_APP) PostMessageA(h,WM_COMMAND,cmd,0);
+        else if (cmd==205) {
+          autoProfile=!autoProfile;
+          profMatchedWin=NULL;
+          activeProfile[0]=0;
+          WritePrivateProfileStringA("Manager","AutoProfile",autoProfile?"1":"0",ini);
+        } else if (cmd>=300 && cmd<332) {
+          SendMessageA(banks,CB_SETCURSEL,cmd-300,0);
+          choose();
+        } else if (cmd==RELEASE || cmd==204 || cmd==EXIT_APP) PostMessageA(h,WM_COMMAND,cmd,0);
       }
       return 0;
     case WM_COMMAND:
@@ -527,6 +613,8 @@ void __stdcall start(void) {
     DestroyWindow(win);
     ExitProcess(1);
   }
+  autoProfile=GetPrivateProfileIntA("Manager","AutoProfile",0,ini)!=0;
+  load_profiles();
   UINT level=GetPrivateProfileIntA("Manager","FMVolume",50,ini);
   fmLevel=level>100?50:level;
   if (fmLoadDll(dir)) {

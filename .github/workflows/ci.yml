@@ -156,6 +156,8 @@ jobs:
         run: |
           gcc -O2 -Wall -Wextra -Wno-unused-function -fsanitize=address,undefined manager_test.c -o manager_test
           ./manager_test
+          gcc -O2 -Wall -Wextra -Wno-unused-function -fsanitize=address,undefined profile_test.c -o profile_test
+          ./profile_test
           /tmp/fwt-test/bin/python test_fm_vxd.py
           zip OPLSRC.zip fmdep/{opl3.c,opl3.h,wf_rom.h,LICENSE} fmshim.c fm.def build-fm.sh
           cp fmdep/LICENSE LGPL.TXT
